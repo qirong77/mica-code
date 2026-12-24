@@ -109,6 +109,53 @@ describe('Session Service history projection', () => {
     }
   });
 
+  it('validates media and lease before staging objects on /append', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'session-append-media-'));
+    roots.push(root);
+    const store = new ObjectStore(root, 'user');
+    const db = await openUserDatabase(root, 'user');
+    try {
+      db.sessions.createSession({ id: 'append-media', title: 'Append media' });
+      const lease = db.sessions.acquireLease('append-media', 'writer', 30_000);
+      const adapter = new StorageRepositoryAdapter(db.sessions, new AccountObjects(db.sessions, store));
+      await adapter.append({
+        sessionId: 'append-media',
+        leaseId: lease.id,
+        expectedRevision: 0,
+        message: { id: 'm', role: 'assistant' },
+      });
+      const part = await adapter.append({
+        sessionId: 'append-media',
+        leaseId: lease.id,
+        expectedRevision: db.sessions.getSession('append-media').contentRevision,
+        messageId: 'm',
+        part: { partType: 'image', inlinePayload: '', mimeType: 'image/png', metadata: { localOnly: true } },
+      });
+      expect(part).toMatchObject({ partType: 'image', inlinePayload: '' });
+      await expect(
+        adapter.append({
+          sessionId: 'append-media',
+          leaseId: lease.id,
+          expectedRevision: db.sessions.getSession('append-media').contentRevision,
+          messageId: 'm',
+          part: { partType: 'image', objectHash: 'b'.repeat(64), mimeType: 'image/png' },
+        }),
+      ).rejects.toThrow(/bytes must stay local/);
+      await expect(
+        adapter.append({
+          sessionId: 'append-media',
+          leaseId: 'not-the-writer',
+          expectedRevision: db.sessions.getSession('append-media').contentRevision,
+          messageId: 'm',
+          part: { partType: 'text', inlinePayload: 'x'.repeat(70_000) },
+        }),
+      ).rejects.toThrow();
+      expect(await store.listCandidates()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
   it('projects statistics usage without loading transcript messages', async () => {
     const root = await mkdtemp(join(tmpdir(), 'session-usage-'));
     roots.push(root);

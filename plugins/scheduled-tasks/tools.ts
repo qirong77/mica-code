@@ -18,13 +18,19 @@ export class ScheduledTaskCreateTool extends MicaTool {
           schedule: {
             type: 'object',
             properties: {
-              kind: { type: 'string', enum: ['once', 'daily', 'weekly'] },
+              kind: { type: 'string', enum: ['once', 'daily', 'weekly', 'monthly'] },
               time: { type: 'string', description: '24 小时制 HH:mm。' },
               date: { type: 'string', description: 'once 必填，YYYY-MM-DD。' },
               weekdays: {
                 type: 'array',
                 items: { type: 'integer', minimum: 0, maximum: 6 },
                 description: 'weekly 必填，0 周日，1 至 6 周一至周六。',
+              },
+              day: {
+                type: 'integer',
+                minimum: 1,
+                maximum: 31,
+                description: 'monthly 必填，每月几号；当月没有这一天时取月末。',
               },
             },
             required: ['kind', 'time'],

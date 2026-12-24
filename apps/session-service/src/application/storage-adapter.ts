@@ -490,6 +490,7 @@ export class StorageRepositoryAdapter implements SessionRepository {
     if (body.action !== undefined && body.action !== 'acquire') throw invalid('Invalid lease action');
     if (body.warm !== undefined && typeof body.warm !== 'boolean') throw invalid('warm must be a boolean');
     if (body.idle !== undefined && typeof body.idle !== 'boolean') throw invalid('idle must be a boolean');
+    if (body.warm === true && body.idle === true) throw invalid('warm and idle cannot both be true');
     const ttl = integer(body, 'ttlMs') ?? 30_000;
     if (ttl < 1 || ttl > 86_400_000) throw invalid('ttlMs must be between 1 and 86400000');
     return {
@@ -548,12 +549,14 @@ export class StorageRepositoryAdapter implements SessionRepository {
     }
     const p = object(body.part, 'part');
     const messageId = text(body.messageId, 'messageId');
+    const kind = text(p.partType, 'partType');
+    // Media bytes never reach the server. Reject remote references before any
+    // object lookup/staging, and require a live lease before creating objects.
+    assertLocalMedia(kind, optionalText(p, 'inlinePayload'), optionalText(p, 'objectHash'));
+    this.requireWriter(body);
     if (!this.repo.ownsMessage(body.sessionId, messageId)) throw notFound('Message not found in session');
     return this.files.exclusive(async () => {
-      const kind = text(p.partType, 'partType');
       let normalized = p;
-      if (p.inlinePayload !== undefined && (kind === 'image' || kind === 'attachment'))
-        throw invalid('Upload media bytes first, then reference objectHash');
       if (
         typeof p.inlinePayload === 'string' &&
         p.objectHash === undefined &&
@@ -574,7 +577,6 @@ export class StorageRepositoryAdapter implements SessionRepository {
         if (!stored) throw notFound('Object not available; upload before attaching');
         normalized = { ...normalized, byteSize: stored.size };
       }
-      this.requireWriter(body);
       const value = withRevision(this.repo, body.sessionId, this.appendPart(messageId, normalized, body.expectedRevision));
       this.changed();
       return value;

@@ -73,8 +73,7 @@ export function userMessageIndexes(messages: unknown[]): number[] {
 /**
  * 用量记录与 pi 消息下标对齐：每条 usage 记录请求发出前的历史长度，不含 system。
  */
-export function usageBeforeMessage(
-  _protocol: AgentRuntimeSnapshot['protocol'],
+function usageBeforeMessage(
   usageHistory: AgentRuntimeSnapshot['usageHistory'],
   messageIndex: number,
 ): AgentRuntimeSnapshot['usageHistory'] {
@@ -121,14 +120,14 @@ export type TruncateHistoryResult<TMessage = unknown> =
  * （`toConversationMessages`），loadSnapshot 会一并重建，所以这里不动 UI 层。
  */
 export function truncateHistoryBeforeUserMessage<TMessage>(
-  snapshot: Pick<AgentRuntimeSnapshot, 'usageHistory' | 'protocol'> & { messages: TMessage[] },
+  snapshot: Pick<AgentRuntimeSnapshot, 'usageHistory'> & { messages: TMessage[] },
   options: { prompt: string; occurrenceFromEnd?: number },
 ): TruncateHistoryResult<TMessage> {
   const cutIndex = findUserMessageCutIndex(snapshot.messages, options.prompt, options.occurrenceFromEnd);
   if (cutIndex < 0) {
     return { ok: false, message: describeLocateFailure(snapshot.messages, options.prompt) };
   }
-  const usageHistory = usageBeforeMessage(snapshot.protocol, snapshot.usageHistory, cutIndex);
+  const usageHistory = usageBeforeMessage(snapshot.usageHistory, cutIndex);
   return {
     ok: true,
     removedMessages: snapshot.messages.length - cutIndex,
@@ -153,7 +152,7 @@ function describeLocateFailure(messages: unknown[], prompt: string): string {
     return '这条消息在会话里的位置已变化（可能被压缩或由另一个窗口改写），请重新打开会话后重试';
   }
   if (appearsInCompactSummary(messages, prompt)) {
-    return '这条消息已经随自动压缩进了摘要，原文不再在会话历史里，无法编辑重发';
+    return '这条消息已经随上下文压缩进了摘要，原文不再在会话历史里，无法编辑重发';
   }
   return '找不到这条消息：它可能没有真正发出，或者历史已被压缩';
 }
@@ -161,7 +160,7 @@ function describeLocateFailure(messages: unknown[], prompt: string): string {
 /**
  * 待编辑的消息是不是已经被折进了压缩摘要。
  *
- * 一整轮跑几十分钟时自动压缩会把这轮开头（包括它自己的用户消息）摘要掉，历史里
+ * 压缩会把这轮开头（包括它自己的用户消息）摘要掉，历史里
  * 只剩下 checkpoint 正文。这时候截断点确实不存在，跟「历史被另一个窗口改写」不同，
  * 用户能做的只有换个说法重新提问——所以要单独说清楚，而不是含糊地讲「找不到」。
  */

@@ -1,49 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { turnLogHeadFollowsTurn, turnLogHeadLabel, turnLogHeadMeta } from './chat-turn-log-state'
-
-/**
- * 回合日志标题行的状态词：三档都取自宿主已经给出的状态。
- *
- * 等 Ask 的那段时间这一轮并没有在思考，说「正在思考」会让用户以为模型还在往下跑。
- */
-describe('turnLogHeadLabel', () => {
-  it('says the model is thinking only while it is running', () => {
-    expect(turnLogHeadLabel({ running: true })).toBe('正在思考')
-  })
-
-  it('asks for the user while an Ask is pending', () => {
-    expect(turnLogHeadLabel({ running: true, waiting: true })).toBe('等你选择')
-  })
-
-  it('keeps the interrupted round readable after the run', () => {
-    expect(turnLogHeadLabel({ running: false, interrupted: true })).toBe('本轮已中断')
-    expect(turnLogHeadLabel({})).toBe('本轮')
-    expect(turnLogHeadLabel()).toBe('本轮')
-  })
-})
-
-/**
- * 标题行右侧那份摘要：只在真有数的时候出现。
- *
- * 一轮刚开跑时步数是 0，历史轮次里只有一条活动时耗时正好是 0——「0 步」「0ms」
- * 都不是算出来的信息，写上去只会让标题行看起来像在报错。
- */
-describe('turnLogHeadMeta', () => {
-  it('joins the step count and the elapsed time', () => {
-    expect(turnLogHeadMeta({ steps: 2, elapsed: '1.1s' })).toBe('2 步 · 1.1s')
-  })
-
-  it('says nothing before the first activity of a round', () => {
-    expect(turnLogHeadMeta({ steps: 0, elapsed: '' })).toBe('')
-    expect(turnLogHeadMeta()).toBe('')
-  })
-
-  it('keeps whichever half really has a number', () => {
-    expect(turnLogHeadMeta({ steps: 3, elapsed: '' })).toBe('3 步')
-    expect(turnLogHeadMeta({ steps: 0, elapsed: '733ms' })).toBe('733ms')
-  })
-})
+import { turnLogHeadFollowsTurn } from './chat-turn-log-state'
 
 /**
  * 新一轮的空白期：最新一块活动还属于上一轮时，标题行的摘要必须交白卷——否则

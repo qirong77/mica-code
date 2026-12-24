@@ -129,7 +129,7 @@ describe('resolvePluginAskDisplay', () => {
   });
 
   it('lets a plugin turn every element off for a bare confirm dialog', () => {
-    // 自动压缩那种场景：只要标题 + 两个按钮、不要元信息；输入框照样在
+    // 确认弹窗那种场景：只要标题 + 两个按钮、不要元信息；输入框照样在
     const display = resolvePluginAskDisplay(
       normalized({ ...base(), ui: { meta: false, hint: false, dismiss: false } }),
     );

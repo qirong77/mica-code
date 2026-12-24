@@ -156,6 +156,24 @@ describe('TurnNoticeLog', () => {
     expect(log.compose()).toHaveLength(1);
   });
 
+  it('drops old process receipts and keeps the records that describe what happened', () => {
+    const log = new TurnNoticeLog(() => [{ role: 'user', content: 'one' }]);
+    log.append({ role: 'notice', content: '重试成功', variant: 'success', command: '/retry' });
+    log.append({ role: 'notice', content: '摘要未生成', variant: 'digest', status: 'warning', command: 'digest:1' });
+    log.append({ role: 'notice', content: '摘要', variant: 'digest', status: 'info', command: 'digest:2' });
+    log.append({ role: 'notice', content: 'commit 完成', variant: 'commit', status: 'success', command: '/commit' });
+    log.append({ role: 'notice', content: '请求失败', variant: 'error', command: '/error' });
+
+    expect(log.dropProcessReceipts()).toBe(2);
+    expect(
+      log
+        .compose()
+        .filter((message) => message.role === 'notice')
+        .map((message) => message.content),
+    ).toEqual(['摘要', 'commit 完成', '请求失败']);
+    expect(log.dropProcessReceipts()).toBe(0);
+  });
+
   it('ignores malformed persisted notices', () => {
     const log = new TurnNoticeLog(() => []);
     log.restore([{ role: 'notice' }, { role: 'notice', content: '' }, null, 'junk', { role: 'user', content: 'hi' }]);

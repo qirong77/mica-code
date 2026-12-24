@@ -270,6 +270,16 @@ symlink、启动和健康检查；不会使用 `pkill -f`，也不会按命令�
 `/var/backups` 下其他 `mica-*` 历史副本；失败时不会破坏上一份可用快照。
 脚本有全局锁和“源库大小 + 512MB”的磁盘空间下限。
 
+发布脚本不会安装备份单元。首次启用时，在服务器上从仓库（或随发布保存的
+`scripts/` 目录）安装同名脚本与 systemd 单元（示例路径与单元一致）：
+
+```bash
+sudo install -m 755 scripts/session-service-backup.sh /usr/local/sbin/mica-session-backup
+sudo install -m 644 scripts/mica-session-backup.service scripts/mica-session-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now mica-session-backup.timer
+```
+
 生产用 `mica-session-backup.timer` 每周轮换一次。不要再手工创建带时间戳的
 第二份数据库副本；需要立即刷新时执行：
 

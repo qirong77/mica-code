@@ -5,7 +5,7 @@ const SHANGHAI = 'Asia/Shanghai';
 const NEW_YORK = 'America/New_York';
 
 describe('parseSchedule', () => {
-  it('accepts the three supported shapes', () => {
+  it('accepts the supported shapes', () => {
     expect(parseSchedule({ kind: 'daily', time: '09:30' })).toEqual({ kind: 'daily', time: '09:30' });
     expect(parseSchedule({ kind: 'once', date: '2026-12-01', time: '08:00' })).toEqual({
       kind: 'once',
@@ -17,6 +17,11 @@ describe('parseSchedule', () => {
       time: '18:05',
       weekdays: [1, 5],
     });
+    expect(parseSchedule({ kind: 'monthly', time: '09:00', day: 1 })).toEqual({
+      kind: 'monthly',
+      time: '09:00',
+      day: 1,
+    });
   });
 
   it('rejects invalid times, dates, weekdays and unknown kinds', () => {
@@ -25,7 +30,11 @@ describe('parseSchedule', () => {
     expect(() => parseSchedule({ kind: 'once', date: '2026-02-30', time: '09:00' })).toThrow('日期');
     expect(() => parseSchedule({ kind: 'weekly', time: '09:00', weekdays: [] })).toThrow('星期');
     expect(() => parseSchedule({ kind: 'weekly', time: '09:00', weekdays: [7] })).toThrow('星期');
-    expect(() => parseSchedule({ kind: 'monthly', time: '09:00' })).toThrow('不支持的运行频率');
+    expect(() => parseSchedule({ kind: 'monthly', time: '09:00' })).toThrow('每月日期');
+    expect(() => parseSchedule({ kind: 'monthly', time: '09:00', day: 0 })).toThrow('每月日期');
+    expect(() => parseSchedule({ kind: 'monthly', time: '09:00', day: 32 })).toThrow('每月日期');
+    expect(() => parseSchedule({ kind: 'monthly', time: '09:00', day: 1.5 })).toThrow('每月日期');
+    expect(() => parseSchedule({ kind: 'yearly', time: '09:00' })).toThrow('不支持的运行频率');
   });
 });
 
@@ -64,6 +73,37 @@ describe('nextScheduledAt', () => {
   it('uses the earlier instant on a repeated fall-back minute', () => {
     const after = Date.UTC(2026, 10, 1, 0, 0);
     expect(nextScheduledAt({ kind: 'daily', time: '01:30' }, NEW_YORK, after)).toBe(Date.UTC(2026, 10, 1, 5, 30));
+  });
+
+  it('moves a monthly schedule to the next month after this month’s date has passed', () => {
+    const after = Date.UTC(2026, 0, 1, 2, 0);
+    expect(nextScheduledAt({ kind: 'monthly', time: '09:00', day: 1 }, SHANGHAI, after)).toBe(
+      Date.UTC(2026, 1, 1, 1, 0),
+    );
+  });
+
+  it('clamps a monthly date to the last day of a shorter month', () => {
+    const after = Date.UTC(2026, 1, 1, 0, 0);
+    expect(nextScheduledAt({ kind: 'monthly', time: '09:00', day: 31 }, SHANGHAI, after)).toBe(
+      Date.UTC(2026, 1, 28, 1, 0),
+    );
+    expect(nextScheduledAt({ kind: 'monthly', time: '09:00', day: 31 }, SHANGHAI, Date.UTC(2028, 1, 1, 0, 0))).toBe(
+      Date.UTC(2028, 1, 29, 1, 0),
+    );
+  });
+
+  it('skips a monthly occurrence only when its wall-clock time falls in a DST gap', () => {
+    const after = Date.UTC(2026, 2, 1, 0, 0);
+    expect(nextScheduledAt({ kind: 'monthly', time: '02:30', day: 8 }, NEW_YORK, after)).toBe(
+      Date.UTC(2026, 3, 8, 6, 30),
+    );
+  });
+
+  it('uses the earlier instant for a monthly schedule on a repeated fall-back minute', () => {
+    const after = Date.UTC(2026, 9, 31, 12, 0);
+    expect(nextScheduledAt({ kind: 'monthly', time: '01:30', day: 1 }, NEW_YORK, after)).toBe(
+      Date.UTC(2026, 10, 1, 5, 30),
+    );
   });
 });
 

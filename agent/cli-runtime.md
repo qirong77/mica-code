@@ -33,7 +33,7 @@
 - 桌面端在明确存在活跃 `wait_for` / 后台任务时也走普通 `after_iteration` 单槽：纯等待工具收到排队输入后先返回占位结果，模型在稳定的迭代边界看到用户消息；不取消被观察的后台任务，不另起轮次，不触发额外压缩，也不会丢掉已保存的思考 checkpoint。
 - 当前 turn 没有后续迭代时由 message-queue 的 `turn:after` 兜底；仅 `completed` 自动发送，失败/中止保留输入供撤回。
 - 两端都支持 Shift+← 撤回；desktop 的 host 槽走 `mica/queue/recall`。
-- `submit` 带两个可选准入条件（`SubmitOptions.ifIdle` / `shouldSubmit`），给「生成完才发」的自动消息用（自动压缩交接、子代理唤醒）：它们在决定要发到真正发出去之间，用户可能已经自己发了一轮、压缩刚占过会话。`ifIdle` 只接受真正空闲（没有轮次、独占任务、排队输入），**绝不排队**——需要排队的场合回 `busy`；`shouldSubmit` 是同步的最后一刻检查，回 false 时整轮放弃、回 `changed`，输入既不写进会话也不进队列；它自己抛错按「不发」处理。
+- `submit` 带两个可选准入条件（`SubmitOptions.ifIdle` / `shouldSubmit`），给「生成完才发」的自动消息用（子代理唤醒、插件后台派发）：它们在决定要发到真正发出去之间，用户可能已经自己发了一轮或开了维护窗口。`ifIdle` 只接受真正空闲（没有轮次、独占任务、排队输入），**绝不排队**——需要排队的场合回 `busy`；`shouldSubmit` 是同步的最后一刻检查，回 false 时整轮放弃、回 `changed`，输入既不写进会话也不进队列；它自己抛错按「不发」处理。
 - 检查点分三层，缺一层就会漏掉一种竞争：**入口**（`LocalRuntimeController.submitInputToAgent` / `HeadlessTurnExecutor.startTurn`，在 `input:received` 之前，`ifIdle` 也在这里先拒一次）、**真正入队的那一方**（gate 以 `gate` 字段随 `RuntimeInputReceivedHookEvent` 交给 guard：message-queue 在同步 `enqueue` 之前问 `shouldSubmit`——中间没有 await，问到的结论就是入队时的结论——并对 `ifIdle` 的提交一律不入队，忙就回 `block: busy`）、**写入前**（TUI 在 guard 之后再做一次 `ifIdle` 复检，并在拿到 lease + `refreshFromStore()` 之后问最后一次；headless 在 guard 之后复检 `ifIdle`，带 `shouldSubmit` 的提交则在播报 `turn:start` 之前取 lease、刷新会话、再问一次，首轮因此不在 `runTurn` 里重复刷新）。
 - 宿主必须按 block 的 reason 分开：`changed` → `SubmitResult.reason: 'changed'`（提交方自己放弃，别让调用方回去排队重试），其余（`busy` / `queue_full`）→ `busy`（headless 的 `start` 回 `rejected`）。没有 gate 的普通输入行为完全不变：刷新仍在 `runTurn` 里，失败照旧走 `turn:start` → `turn:finish(error)`；带 gate 的提交若在播报前的刷新抛错，则释放 turn lease 后原样抛出，不在磁盘上留下一个「有人在跑」的锁。
 - 并发：从最后一次同步检查到 `running` / `runningAgents.add` 之间没有 await，所以两条同时到达的 `ifIdle` 提交只有一条能开起来，另一条拿到 `busy`（两条都通过 guard 也一样）。
@@ -48,7 +48,7 @@
 - 展示端提供文本和思考回滚能力时（`registerTextRollbackConsumer`），失败那次已经吐出的正文与思考会先撤回再重发；没有回滚能力的消费者（助手子代理、压缩这类内部调用）保留已显示的部分，重发的正文接在后面。
 - 流空闲超过 180s 视为超时（`core/streamIdleTimeout.ts`）：SDK 的超时只覆盖到响应头，网关握手成功却不再吐事件时由看门狗关流并抛 `TimeoutError`，交给上面的重试判定。
 - 重试等待能被 abort 立即打断（`withRetry` 的 sleep 监听 signal），不必等满一个间隔。
-- `captureClientSnapshot()` / `restoreClientSnapshot(snapshot, { preserveUsage: true })` 是插件改写历史时用的回滚点：只复制 provider 状态，不构建展示消息；restore 只回滚消息与推理，保留当前请求账本和 lastUsage，不重放 usage 事件。它不再服务于任何整轮重试。
+- `captureClientSnapshot()` / `restoreClientSnapshot(snapshot)` 是改写历史时用的回滚点：只复制 provider 状态，不构建展示消息；restore 恢复消息、推理与用量快照，不重放 usage 事件。重试只重发当前请求，不回滚整轮。
 - `turn:retrying` 不得投影为 Codex `error`，否则 desktop 会提前结束 run。
 - 重试与失败写成 notice 存进 `conversationMessages`（`runtime/turnNotices.ts`），不进 provider history。同一 command 的提示走 `inPlace` 就地改写，不在正文提交后另起一条。
 - `AgentRuntime.abort()` 递增 runId 并中止 controller；补写只传 `uncommittedResponseText`。

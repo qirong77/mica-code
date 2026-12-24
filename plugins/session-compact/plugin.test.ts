@@ -80,7 +80,8 @@ describe('session-compact 手动压缩', () => {
     expect(harness.notices).toEqual([
       {
         text: '快速压缩完成：180K → 约 60K（清掉 120K）',
-        options: { variant: 'compact', status: 'success', command: 'session-compact' },
+        // 状态型回执：同一个 command 只留最新一条，旧的压缩结果不留在对话里。
+        options: { variant: 'compact', status: 'success', command: 'session-compact', replace: true },
       },
     ]);
     expect(result).toMatchObject({ outcome: 'success', message: '快速压缩完成：180K → 约 60K（清掉 120K）' });

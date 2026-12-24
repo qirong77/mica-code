@@ -20,6 +20,7 @@ describe('codex protocol framing', () => {
   // renaming one side silently turns the request into method-not-found.
   it('pins the Mica extension request names', () => {
     expect(MICA_METHODS).toEqual({
+      attachHost: 'mica/host/attach',
       editMessage: 'mica/turn/editMessage',
       inputActivity: 'mica/input/activity',
       inputFocus: 'mica/input/focus',

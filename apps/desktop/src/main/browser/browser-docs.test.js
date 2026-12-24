@@ -3,8 +3,7 @@ import {
   BROWSER_GUIDE,
   BROWSER_ENDPOINTS,
   buildDocsMarkdown,
-  capabilityCatalog,
-  suggestActionIds
+  capabilityCatalog
 } from './browser-docs.js'
 
 describe('BROWSER_ENDPOINTS', () => {
@@ -125,28 +124,5 @@ describe('BROWSER_GUIDE', () => {
     expect(BROWSER_GUIDE).toContain('cdp 动作')
     expect(BROWSER_GUIDE).toContain('Emulation.setDeviceMetricsOverride')
     expect(BROWSER_GUIDE).toContain('不要为此自己起无头 Chrome')
-  })
-})
-
-describe('suggestActionIds', () => {
-  const ids = BROWSER_ENDPOINTS.map((endpoint) => endpoint.id)
-
-  it('maps the synonyms models actually type onto the legal action', () => {
-    expect(suggestActionIds('press', ids)).toEqual(['keys'])
-    expect(suggestActionIds('keyboard', ids)).toEqual(['keys'])
-    expect(suggestActionIds('goto', ids)).toEqual(['navigate'])
-    expect(suggestActionIds('readContent', ids)).toEqual(['content'])
-    expect(suggestActionIds('eval', ids)).toEqual(['evaluate'])
-  })
-
-  it('repairs case and separator drift, and suggests by edit distance', () => {
-    expect(suggestActionIds('listbrowsers', ids)).toEqual(['listBrowsers'])
-    expect(suggestActionIds('list-tabs', ids)).toEqual(['listTabs'])
-    expect(suggestActionIds('evaluat', ids)).toEqual(['evaluate'])
-  })
-
-  it('stays quiet when nothing is close instead of dumping the whole catalog', () => {
-    expect(suggestActionIds('nope', ids)).toEqual([])
-    expect(suggestActionIds('', ids)).toEqual([])
   })
 })

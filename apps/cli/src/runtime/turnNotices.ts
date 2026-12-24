@@ -27,6 +27,19 @@ export type NoticeUpsertOptions = {
 };
 
 /**
+ * 压缩这类「重写上下文」的操作会顺手撤掉的过程回执：请求级重试的结果、失败的长回复摘要。
+ *
+ * 它们说的是「刚才那次操作怎样」，不是对话内容。压缩成功之后用户已经换了一屏上下文，
+ * 往下翻却还是上次压缩、上上次重试留下的行，读起来就是一屏操作日志。
+ * 压缩自己的回执不在这里：它由插件带 `replace` 写（同一个 command 只留最新一条），
+ * 这次的回执因此替换掉上一次，而不是被这里清空。
+ */
+export function isProcessReceipt(notice: TurnNotice): boolean {
+  if (notice.command === TURN_RETRY_NOTICE_COMMAND) return true;
+  return notice.variant === 'digest' && (notice.status === 'warning' || notice.status === 'error');
+}
+
+/**
  * Notices that live in the session's `conversationMessages` (retry hints, turn
  * failures, command results) but never in the provider history.
  *
@@ -110,6 +123,18 @@ export class TurnNoticeLog {
 
   clear(): void {
     this.entries = [];
+  }
+
+  /**
+   * 撤掉旧的过程回执（见 `isProcessReceipt`），返回撤掉的条数。
+   *
+   * 由压缩在真正落盘前调用：先清场，再由插件在 `afterApply` 里写下这次压缩的回执，
+   * 顺序反了会把刚写下的那条一起清掉。
+   */
+  dropProcessReceipts(): number {
+    const before = this.entries.length;
+    this.entries = this.entries.filter((entry) => !isProcessReceipt(entry.message));
+    return before - this.entries.length;
   }
 
   /**

@@ -341,10 +341,6 @@ export type MicaAskActivityParams = {
   active: boolean;
 };
 
-export const MICA_PLUGIN_SETTINGS_NOTIFICATIONS = {
-  updated: 'mica/pluginSettings/updated',
-} as const;
-
 /**
  * `mica/pluginSettings/get` 的载荷：一个插件的会话级设置。
  *
@@ -541,7 +537,6 @@ export const MICA_METHODS = {
   pluginSettingsGet: 'mica/pluginSettings/get',
   /**
    * 覆盖本会话的某几个插件设置项（值为 null 表示退回跟随全局）。
-   * 落盘后其他窗口经 `mica/pluginSettings/updated` 同步。
    */
   pluginSettingsSet: 'mica/pluginSettings/set',
   /**

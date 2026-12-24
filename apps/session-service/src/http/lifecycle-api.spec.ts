@@ -508,6 +508,24 @@ describe('session lifecycle and account usage API', () => {
     } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
   });
 
+  it('rejects a lease that requests warm and idle modes together', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'mixed-lease' });
+      const response = await f.request('/v1/sessions/mixed-lease/lease', {
+        ownerId: 'writer',
+        warm: true,
+        idle: true,
+      });
+      expect(response.response.status).toBe(422);
+      expect(response.json.error?.code).toBe('invalid_request');
+    } finally {
+      await new Promise<void>((resolve) => f.server.close(() => resolve()));
+      f.db.close();
+      await rm(f.root, { recursive: true, force: true });
+    }
+  });
+
   /**
    * 侧栏那一行的「在等你选」形态由 awaitingInput 元数据 + 这一轮还在跑（正式租约）共同
    * 决定：只有预热租约、或者已经不在跑的残留标记，都不能把那一行点成 awaiting。

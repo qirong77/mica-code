@@ -28,6 +28,7 @@ const KIND_OPTIONS = [
   { value: 'once', label: '一次' },
   { value: 'daily', label: '每天' },
   { value: 'weekly', label: '每周' },
+  { value: 'monthly', label: '每月' },
 ];
 const VIEW_OPTIONS = [
   { value: 'tasks', label: '任务' },
@@ -94,6 +95,7 @@ function formatSchedule(schedule) {
     const days = schedule.weekdays.map((day) => `周${WEEKDAY_LABEL[day]}`).join('、');
     return `${days} ${schedule.time}`;
   }
+  if (schedule.kind === 'monthly') return `每月 ${schedule.day} 日 ${schedule.time}`;
   return `每天 ${schedule.time}`;
 }
 function basename(path) {
@@ -133,11 +135,16 @@ function TaskEditor({ api, task, cwds, today, onClose, onSaved }) {
   const updateSchedule = (value) => set('schedule', { ...draft.schedule, ...value });
   const timeValid = TIME_PATTERN.test(draft.schedule.time || '');
   const dateValid = draft.schedule.kind !== 'once' || /^\d{4}-\d{2}-\d{2}$/.test(draft.schedule.date || '');
+  const dayValid =
+    draft.schedule.kind !== 'monthly' ||
+    (Number.isInteger(draft.schedule.day) && draft.schedule.day >= 1 && draft.schedule.day <= 31);
 
   useEffect(() => {
-    if (!timeValid || !dateValid) {
+    if (!timeValid || !dateValid || !dayValid) {
       setPreview(null);
-      setPreviewError(!timeValid ? '时间格式为 24 小时制 HH:mm' : '请选择执行日期');
+      setPreviewError(
+        !timeValid ? '时间格式为 24 小时制 HH:mm' : !dateValid ? '请选择执行日期' : '每月日期须为 1 至 31',
+      );
       return undefined;
     }
     let alive = true;
@@ -159,7 +166,7 @@ function TaskEditor({ api, task, cwds, today, onClose, onSaved }) {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [api, draft.schedule, task?.id, timeValid, dateValid]);
+  }, [api, draft.schedule, task?.id, timeValid, dateValid, dayValid]);
 
   const save = async () => {
     if (!draft.name.trim() || !draft.prompt.trim() || !draft.cwd.trim()) {
@@ -168,6 +175,14 @@ function TaskEditor({ api, task, cwds, today, onClose, onSaved }) {
     }
     if (!timeValid) {
       setError('执行时间须为 24 小时制 HH:mm');
+      return;
+    }
+    if (!dateValid) {
+      setError('请选择有效的执行日期');
+      return;
+    }
+    if (!dayValid) {
+      setError('每月日期须为 1 至 31 的整数');
       return;
     }
     setSaving(true);
@@ -245,6 +260,12 @@ function TaskEditor({ api, task, cwds, today, onClose, onSaved }) {
                     time,
                     weekdays: task?.schedule.weekdays || [1],
                   });
+                else if (value === 'monthly')
+                  set('schedule', {
+                    kind: value,
+                    time,
+                    day: task?.schedule.day || 1,
+                  });
                 else set('schedule', { kind: value, time });
               }}
             />
@@ -298,6 +319,21 @@ function TaskEditor({ api, task, cwds, today, onClose, onSaved }) {
               })}
             </div>
           </div>
+        )}
+        {draft.schedule.kind === 'monthly' && (
+          <label>
+            <span>每月几号（1–31，遇短月取月末）</span>
+            <Input
+              value={draft.schedule.day == null ? '' : String(draft.schedule.day)}
+              maxLength={2}
+              placeholder="1"
+              status={dayValid ? undefined : 'error'}
+              onChange={(value) => {
+                const digits = value.replace(/\D/g, '').slice(0, 2);
+                updateSchedule({ day: digits ? Number(digits) : null });
+              }}
+            />
+          </label>
         )}
         <div className={`scheduled-preview${preview?.nextRunAt == null ? ' is-warning' : ''}`}>
           <CalendarClock size={15} />

@@ -613,6 +613,46 @@ export function rollbackFtsSchema(
   return { drained };
 }
 
+export type SchemaRollbackTarget = 11 | 12 | 13 | 14 | 15;
+
+/**
+ * 将当前数据目录回滚到旧发布版本认识的 schema。每个 migration 的反向步骤只删除
+ * schema_migrations 标记并保留额外表/列（旧版本可忽略，重升级时会复用）。必须按
+ * 版本逐级回退，不能把 v16 直接交给只接受相邻版本的单个步骤。
+ */
+export function rollbackSchema(db: Database, targetVersion: SchemaRollbackTarget): { drained: number } {
+  if (!Number.isInteger(targetVersion) || targetVersion < 11 || targetVersion > 15) {
+    throw new Error('Schema rollback target must be 11, 12, 13, 14 or 15');
+  }
+  const latest = db
+    .query<{ version: number }, []>('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1')
+    .get();
+  let current = latest?.version ?? 0;
+  if (current === targetVersion) return { drained: 0 };
+  if (current < targetVersion) {
+    throw new Error(`Cannot roll back schema v${current || 'none'} to v${targetVersion}`);
+  }
+  if (current === 16) {
+    rollbackThreadsSchema(db, 15);
+    current = 15;
+  }
+  if (current === 15 && targetVersion <= 14) {
+    rollbackSessionOriginSchema(db, 14);
+    current = 14;
+  }
+  if (current === 14 && targetVersion <= 13) {
+    rollbackMachineAliasesSchema(db, 13);
+    current = 13;
+  }
+  if (targetVersion >= 13) {
+    if (current !== targetVersion) {
+      throw new Error(`Cannot roll back schema v${current || 'none'} to v${targetVersion}`);
+    }
+    return { drained: 0 };
+  }
+  return rollbackFtsSchema(db, targetVersion as 11 | 12);
+}
+
 /**
  * Schema v14 only adds machine aliases. Keeping the nullable column while
  * restoring the v13 migration marker is safe: v13 code ignores the extra

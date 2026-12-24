@@ -80,6 +80,25 @@ describe('buildTask', () => {
     expect(created).toMatchObject({ state: 'active', revision: 1, nextRunAt: Date.UTC(2026, 0, 1, 1, 0) });
   });
 
+  it('builds a monthly task and keeps it recurring after a run', () => {
+    const created = buildTask(
+      { ...input, schedule: { kind: 'monthly', time: '09:00', day: 1 } },
+      { id: 'task_1', cwd: '/tmp', timeZone: ZONE, now: NOW },
+    );
+    expect(created).toMatchObject({
+      state: 'active',
+      schedule: { kind: 'monthly', time: '09:00', day: 1 },
+      nextRunAt: Date.UTC(2026, 0, 1, 1, 0),
+    });
+    const next = claimRun(
+      dataWith([created]),
+      created,
+      run('run_1', 'running', { trigger: 'scheduled', dueAt: created.nextRunAt }),
+      created.nextRunAt!,
+    );
+    expect(next.tasks[0]).toMatchObject({ state: 'active', nextRunAt: Date.UTC(2026, 1, 1, 1, 0) });
+  });
+
   it('starts paused when asked, without a next run', () => {
     const created = buildTask({ ...input, enabled: false }, { id: 'task_1', cwd: '/tmp', timeZone: ZONE, now: NOW });
     expect(created).toMatchObject({ state: 'paused', nextRunAt: null });

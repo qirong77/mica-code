@@ -1,12 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { resolve } from 'node:path';
 import { userDatabasePath } from './connection.js';
-import {
-  rollbackFtsSchema,
-  rollbackMachineAliasesSchema,
-  rollbackSessionOriginSchema,
-  rollbackThreadsSchema,
-} from './schema.js';
+import { rollbackSchema, type SchemaRollbackTarget } from './schema.js';
 
 function argument(name: string): string | undefined {
   const index = process.argv.indexOf(`--${name}`);
@@ -22,17 +17,7 @@ const databasePath = userDatabasePath(dataRoot, userId);
 const database = new Database(databasePath, { strict: true });
 
 try {
-  if (target === 15) {
-    rollbackThreadsSchema(database, 15);
-  } else if (target === 14) {
-    rollbackSessionOriginSchema(database, 14);
-  } else if (target === 13) {
-    rollbackMachineAliasesSchema(database, 13);
-  }
-  const result =
-    target === 13 || target === 14 || target === 15
-      ? { drained: 0 }
-      : rollbackFtsSchema(database, target);
+  const result = rollbackSchema(database, target as SchemaRollbackTarget);
   process.stdout.write(
     `${JSON.stringify({
       ok: true,

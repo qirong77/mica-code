@@ -494,6 +494,9 @@ export function createHeadlessPluginHost(options: HeadlessPluginHostOptions): He
                     withNoticeTransaction: noticePublisher.transaction,
                     agent,
                     sessionController,
+                    // 压缩本身就是一次清理：先撤掉旧的过程回执（上一次的压缩回执、重试结果、
+                    // 失败的长回复摘要），`afterApply` 再把这次压缩的结果写进去。
+                    pruneNotices: () => notices.ensure().dropProcessReceipts(),
                     // 摘要请求要能归到发起它的插件：统计页按插件归组，缺了这个 id
                     // 就只能显示成「内核兜底」。
                     pluginId,

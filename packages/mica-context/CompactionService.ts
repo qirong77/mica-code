@@ -81,7 +81,7 @@ export type CompactInput = {
   messages: Message[];
   /**
    * 生成摘要的模型调用。只有需要 checkpoint 的路径（`/compact llm`、headless
-   * `mica compact --session`、自动模型压缩）会用到它；`toolResultsOnly` 只做本地
+   * `mica compact --session`、插件模型压缩）会用到它；`toolResultsOnly` 只做本地
    * 替换、不调用模型，所以允许缺省（缺省时走到摘要路径会明确报错）。
    */
   summarize?(transcript: string, prompt: string): Promise<string>;
@@ -129,7 +129,7 @@ export type CompactOptions = {
   summaryInputTokenBudget?: number;
   /** Keep newest messages verbatim, extending the boundary to keep tool pairs together. */
   preserveRecentMessages?: number;
-  /** Keep newest user rounds verbatim to protect the current task during automatic compaction. */
+  /** Keep newest user rounds verbatim to protect the current task when compacting older history. */
   preserveRecentRounds?: number;
   /** Keep the latest user request verbatim while summarizing older batches within that turn. */
   preserveLatestUserMessage?: boolean;

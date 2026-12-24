@@ -73,7 +73,7 @@ export class LocalRuntimeController implements RuntimeController {
   private readonly queues = new Map<AgentRuntime, InstanceType<typeof micaRuntime.MessageQueueService>>();
   private readonly systemQueues = new Map<AgentRuntime, RuntimeInput[]>();
   private readonly sessionControllers = new Map<AgentRuntime, SessionController>();
-  /** 本会话设置了压缩覆盖时才会创建（CLI 默认不自动压缩）。 */
+  /** 本会话已请求清空或重写历史时，正在跑的轮次按清理收尾，不回写中断内容。 */
   private readonly clearingAgents = new Set<AgentRuntime>();
   private readonly exclusiveTasks = new Map<AgentRuntime, { id: number; label: string }>();
   private readonly activeTurns = new Set<Promise<unknown>>();

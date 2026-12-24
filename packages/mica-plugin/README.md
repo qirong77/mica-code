@@ -31,7 +31,7 @@ lease 并应用配置后、保存用户输入前执行，供插件观察轮前�
 
 - 只读运行观察：`AgentObservationEvent` 定义 `agent:observe`，由 `HookRegistry.notify()` 按注册顺序调用，观察者抛错或返回挂起的 Promise 均不阻塞任务。异步完成顺序由观察插件负责，磁盘队列在插件 dispose 时 flush。覆盖主运行的起止、实际请求边界与工具定义、最终 prompt、工具调用/结果、用量、重试及历史改写；不在任何一轮里的工作（压缩摘要、旁问线程、插件 `ctx.llm` 请求）作为独立的 helper 运行出现，带 `helper: { kind, pluginId?, purpose? }` 与完整的请求边界。
 - 插件自身的运行事件走独立的 `plugin:observe`（`PluginObservationEvent`）： 新事件为 `schemaVersion: 2`，带装载时 `pluginVersion`、`pid`、`generation`；历史身份标为 unknown，不从当前清单补造。常驻任务失败（`background:failed`：`taskId` / `tick` / `failures` / `error`）与钩子处理函数抛错（`hook:failed`：`hook` / `failures` / `error`）都不属于任何一条 run，挂到某条 run 上会让那条 run 的耗时与失败原因都变假。观察通道自己的 handler 失败不回报，否则 `notify` 会递归调用自己。
-- `PluginOperations` / `ctx.operations?.run(operation, task, { signal? })` 的结果可显式携带固定 `outcome/code`；`PluginActionResult`、`PluginPanelActionResult`、`PluginSessionMenuResult` 和 `PluginBackgroundTask.run` 均支持这份可选元数据，为插件内部步骤提供同一套脱敏操作观察。manager 自动覆盖注册的工具/命令、面板视图和动作、菜单、配置动作、常驻 tick、数据、非观察 hook、setup/dispose；一次性动作宿主也有效，无需等待 Harness 插件装配。`operation.start/finish` 写入共享 diagnostics，只有固定元数据，不记录输入/输出/异常原文，不制造 Agent run。同步接口不转成 Promise；取消/拒绝/等待/冲突/忙/部分/未知与故障分开，完成不代表用户验收。
+- `PluginOperations` / `ctx.operations?.run(operation, task, { signal? })` 的结果可显式携带固定 `outcome/code`；`PluginActionResult`、`PluginPanelActionResult`、`PluginSessionMenuResult` 和 `PluginBackgroundTask.run` 均支持这份可选元数据，为插件内部步骤提供同一套脱敏操作观察。manager 自动覆盖注册的工具/命令、面板视图和动作、菜单、配置动作、常驻 tick、数据、非观察 hook、setup/dispose；一次性动作宿主也有效。`operation.start/finish` 写入共享 diagnostics，只有固定元数据，不记录输入/输出/异常原文，不制造 Agent run。同步接口不转成 Promise；取消/拒绝/等待/冲突/忙/部分/未知与故障分开，完成不代表用户验收。
 
 - 定义插件的唯一落盘形态（目录 + `plugin.json` + `setup(ctx)`），以及宿主进程内装配时用的 `Plugin` 基类。
 - 管理插件加载、启动和销毁生命周期。正常卸载与启动失败都按资源注册的逆序释放；单项清理失败仍继续释放其余资源，正常卸载结束后以 `AggregateError` 汇总失败。

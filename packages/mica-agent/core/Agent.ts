@@ -121,7 +121,7 @@ export type AgentQueryOptions = {
    *
    * The loop keeps its own message array, so rewriting the client's snapshot
    * mid-query would NOT affect the rest of the turn; this hook is the only place
-   * where a context-reducing rewrite (e.g. automatic compaction) can shrink the
+   * where a context-reducing rewrite (e.g. history compaction) can shrink the
    * next request. Receives the session messages without the system prompt
    * (protocol-agnostic shape, same as `getSnapshot().messages`) and returns the
    * list to continue with; returning null keeps the current messages.

@@ -200,7 +200,7 @@ function formatTokens(value) {
 /**
  * 「用户在敲字」信号的最小间隔。
  *
- * 它只是给插件的提前量（自动压缩据此判断会话空闲了多久），不是每个按键都要通知：
+ * 它只是给插件的可选输入信号，不是每个按键都要通知：
  * 输入框每变一次就发一次请求，打一行字就是十几次往返。
  */
 const INPUT_ACTIVITY_INTERVAL_MS = 2000
@@ -756,7 +756,7 @@ export function UserMessageImages({ images }) {
 // 单槽（mica/queue/queued 扩展通知，注入活跃 turn），after_turn 只留给显式请求；
 // 轮次已经结束（点了停止 / 这一轮失败）时排队条目仍留在单槽里等撤回，此刻已经
 // 没有「正在跑的迭代」可注入，不能说还在等迭代边界。宿主占着会话做耗时工作
-// （自动压缩的模型摘要）时等的是那段工作收尾，宿主会带 label 说明是哪一段。
+// （例如压缩摘要）时等的是那段工作收尾，宿主会带 label 说明是哪一段。
 export function queueSendTiming(items, running) {
   const first = items[0] || {}
   if (first.waitingFor === 'maintenance') return `${first.waitingLabel || '整理'}结束后发送`
@@ -4574,9 +4574,8 @@ export function ChatView({
   const refreshSessionsRef = useLatest(onRefreshSessions)
   const [externalFrame, setExternalFrame] = useState(null)
   const [followDisconnected, setFollowDisconnected] = useState(false)
-  // 焦点回到输入框、且这一轮没在跑：告诉常驻 host「人回来了」。自动压缩据此在用户还没
-  // 敲字时就把落盘的历史压小，下一轮请求不必为膨胀的上下文付费。运行中不发——那时宿主
-  // 正持着 turn lease，压缩没有间隙。
+  // 焦点回到输入框、且这一轮没在跑：告诉常驻 host「人回来了」。当前官方插件不消费这条信号；运行中不发——那时宿主
+  // 正持着 turn lease，插件也不该把它当作用户空闲的证据。
   const handleComposerFocus = useCallback(() => {
     if (runningRef.current || remoteRunningRef.current) return
     void window.mica?.chat?.inputFocus?.(nodeId)?.catch?.(() => {})
@@ -6434,7 +6433,7 @@ export function ChatView({
   }, [input, nodeId])
 
   // 开始敲字就给常驻 host 一个「这个人回来了」的信号（节流 2s，空输入不算）：
-  // 会话空闲够久时自动压缩会趁这个间隙先把历史压小，下一轮请求不必再为膨胀的上下文付费。
+  // 当前官方插件不消费这条信号，它只表示用户开始输入。
   // 没有常驻进程时 host 直接吞掉，不 spawn；失败也不影响输入。
   useEffect(() => {
     if (!nodeId || !input || !input.trim() || remoteRunningRef.current) return

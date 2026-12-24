@@ -3,7 +3,8 @@ import { isRecord } from '@packages/mica-common/guards.js';
 export type Schedule =
   | { kind: 'once'; date: string; time: string }
   | { kind: 'daily'; time: string }
-  | { kind: 'weekly'; time: string; weekdays: number[] };
+  | { kind: 'weekly'; time: string; weekdays: number[] }
+  | { kind: 'monthly'; time: string; day: number };
 
 const DAY = 86_400_000;
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -63,7 +64,7 @@ function validDate(value: unknown): value is string {
 
 export function parseSchedule(raw: unknown): Schedule {
   if (!isRecord(raw)) throw new Error('请选择运行频率');
-  const { kind, date, time, weekdays } = raw;
+  const { kind, date, time, weekdays, day } = raw;
   if (typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) {
     throw new Error('时间须为 24 小时制 HH:mm');
   }
@@ -82,6 +83,12 @@ export function parseSchedule(raw: unknown): Schedule {
       throw new Error('每周至少选择一个有效的星期');
     }
     return { kind, time, weekdays: [...new Set<number>(weekdays)].sort((a, b) => a - b) };
+  }
+  if (kind === 'monthly') {
+    if (!Number.isInteger(day) || (day as number) < 1 || (day as number) > 31) {
+      throw new Error('每月日期须为 1 至 31 的整数');
+    }
+    return { kind, time, day: day as number };
   }
   throw new Error('不支持的运行频率');
 }
@@ -104,6 +111,21 @@ export function nextScheduledAt(schedule: Schedule, timeZone: string, after: num
   }
   const [hour, minute] = schedule.time.split(':').map(Number);
   const timeOfDay = (hour * 60 + minute) * 60_000;
+  if (schedule.kind === 'monthly') {
+    const civil = new Date(civilMinute(after, timeZone));
+    // 最多再看四个月：当月已过、或者下个月的钟点落在夏令时跳过的空档里。
+    for (let offset = 0; offset < 4; offset++) {
+      const month = new Date(Date.UTC(civil.getUTCFullYear(), civil.getUTCMonth() + offset, 1));
+      const year = month.getUTCFullYear();
+      const index = month.getUTCMonth();
+      // 29–31 日遇到天数不足的月份取当月最后一天，不跳过整月。
+      const lastDay = new Date(Date.UTC(year, index + 1, 0)).getUTCDate();
+      const chosenDay = Math.min(schedule.day, lastDay);
+      const instant = instantFor(Date.UTC(year, index, chosenDay, hour, minute), timeZone);
+      if (instant != null && instant > after) return instant;
+    }
+    return null;
+  }
   const today = Math.floor(civilMinute(after, timeZone) / DAY) * DAY;
   // Up to two weeks: the first eligible weekday can fall in a DST gap.
   for (let day = 0; day < 15; day++) {

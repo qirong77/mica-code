@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { reloadConfig } from '@packages/mica-config/configStore.js'
 import { seedLocalSettings } from '@packages/mica-config/localSettings.js'
 import { listMcpCandidates } from './mcp-candidates-core.js'
-import { clearMcpProbeCache } from './mcp-probe.js'
 import { setPluginMcpCatalog } from './plugin-mcp-config.js'
 
 const previousHome = process.env.MICA_HOME
@@ -31,7 +30,6 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  clearMcpProbeCache()
   setPluginMcpCatalog(() => [])
   if (previousHome === undefined) delete process.env.MICA_HOME
   else process.env.MICA_HOME = previousHome

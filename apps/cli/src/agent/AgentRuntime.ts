@@ -159,15 +159,6 @@ export type AgentClientSnapshot = Omit<AgentSnapshot<unknown, AgentUsageRecord>,
   interruptedThinking?: InterruptedThinking;
 };
 
-export type RestoreClientSnapshotOptions = {
-  /**
-   * Keep usage records produced since the checkpoint was captured.  A whole
-   * turn retry rolls provider messages/reasoning back, but the requests already
-   * sent to the provider still happened and must remain billable.
-   */
-  preserveUsage?: boolean;
-};
-
 export type InterruptedThinking = {
   providerId: string;
   protocol: ProviderProtocol;
@@ -1163,20 +1154,12 @@ export class AgentRuntime {
     });
   }
 
-  restoreClientSnapshot(snapshot: AgentClientSnapshot, options: RestoreClientSnapshotOptions = {}): void {
+  restoreClientSnapshot(snapshot: AgentClientSnapshot): void {
     if (!this.client) return;
-    const usageHistory = options.preserveUsage
-      ? this.client.usageHistory
-      : snapshot.usageHistory;
-    const lastUsage = options.preserveUsage
-      ? this.client.lastUsage
-      : snapshot.lastUsage;
-    // 只回滚 provider 历史时原样保留当前 ledger，不重放基线、不发 usage 事件；真实请求
-    // 因此不会丢失或重复记账。合在同一次 clone 中也保留 lastUsage 与尾项的共享引用。
     this.displayUsage = snapshot.displayUsage;
     this.interruptedThinking = snapshot.interruptedThinking;
     this.client.loadSnapshot({
-      ...structuredClone({ ...snapshot, usageHistory, lastUsage }),
+      ...structuredClone(snapshot),
       conversationMessages: [],
     });
   }

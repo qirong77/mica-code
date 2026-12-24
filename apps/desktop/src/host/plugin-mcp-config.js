@@ -1,5 +1,4 @@
 import { pluginMcpPath, pluginMcpServerName } from '@packages/mica-plugin/PluginMcp.js'
-import { readCachedMcpResult } from './mcp-probe.js'
 
 // 由应用运行时发布实际可用的模块；只读清单，不为输入补全初始化插件或建立 MCP 连接。
 let readCatalog = () => []
@@ -32,7 +31,7 @@ export function pluginMcpCandidates(origin) {
       name,
       ...config,
       description: manifest.description,
-      tools: (readCachedMcpResult(name, config)?.tools ?? []).slice(0, 50).map((tool) => tool.name),
+      tools: [],
       // `label` 只写实体名，`mica-plugin:` 前缀由渲染层按 kind 拼（见 chat-completions.js）
       source: { kind: 'plugin', label: manifest.id, detail: manifest.id }
     }]

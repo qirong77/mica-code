@@ -293,7 +293,7 @@ function liveRunForSession(sessionId) {
 }
 
 function queuedItems(id, run) {
-  // 维护窗口（宿主占着会话做一段耗时工作，例如自动压缩）开着时，这条等的是窗口
+  // 维护窗口（宿主占着会话做一段耗时工作，例如会话压缩）开着时，这条等的是窗口
   // 收尾而不是迭代边界；窗口关上之后（宿主报 active:false）就不再挂这个标记，
   // 排队行的时机芯片要跟着回落到正常文案，否则会一直说「等压缩结束」。
   const hold = run?.maintenance || null
@@ -885,8 +885,8 @@ async function startRun(sender, id, payload, restartCount = 0) {
         return { ok: false, error: 'chat host 已关闭，请重试' }
       }
     }
-    // 宿主正占着会话做一段耗时工作（自动压缩：轮次之外的空闲压缩，或轮内的模型
-    // 摘要）：这段时间它读不到 stdin，发过去的 turn/start 只会干等。先本地排队——
+    // 宿主正占着会话做一段耗时工作（例如会话压缩或模型摘要）：这段时间它读不到
+    // stdin，发过去的 turn/start 只会干等。先本地排队——
     // 排队行可见、可撤回——窗口关闭（`mica/host/maintenance` active:false）时补发。
     const queuedBefore = allQueuedItems(id, existing)
     const maintenance = resolveMaintenanceDispatch({
@@ -1323,7 +1323,7 @@ function spawnChatHost(id, sender, payload) {
     // 闲置回收的判据（chat-idle.js）：任何来自宿主的输出都算活动。
     lastActivityAt: Date.now(),
     running: false,
-    // 宿主占着会话做耗时工作的窗口（自动压缩）：`{ reason, label }` 或 null。
+    // 宿主占着会话做耗时工作的窗口（例如会话压缩/摘要）：`{ reason, label }` 或 null。
     // 窗口打开期间的发送先本地排队，见 `mica/host/maintenance` 分支。
     maintenance: null,
     streamId: randomUUID(),
@@ -2064,9 +2064,9 @@ function handleHostNotification(id, run, notification, options = {}) {
     if (!replay) pushQueueState(id, run)
     return
   } else if (method === 'mica/host/maintenance') {
-    // 宿主占着会话做一段耗时工作（自动压缩：轮次之外的空闲压缩，或轮内的模型摘要）。
+    // 宿主占着会话做一段耗时工作（例如会话压缩/摘要）。
     // 这段时间它不读 stdin，发过去的 turn/start 只会干等，所以客户端把发送收进本地
-    // 队列。窗口一开就刷一次排队行，让芯片从兜底文案换成宿主说的那句（「自动压缩
+    // 队列。窗口一开就刷一次排队行，让芯片从兜底文案换成宿主说的那句（「压缩
     // 结束后发送」）；收尾（active:false）再补发那条。
     run.maintenance =
       params.active === true

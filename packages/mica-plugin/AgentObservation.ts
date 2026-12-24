@@ -27,7 +27,7 @@ export type AgentObservationEvent = Readonly<{
          *
          * `kind` 是稳定的来源短名（`compaction` / `thread` / `plugin-llm` /
          * `subagent`），`pluginId` + `purpose` 只在插件发起时出现。观察方按这三项
-         * 归并：「自动压缩每次摘要要 40 秒」与「某一轮慢」是两件不同的事，混在
+         * 归并：「压缩摘要每次要 40 秒」与「某一轮慢」是两件不同的事，混在
          * 一起就只能看到总时长。
          */
         helper?: Readonly<{ kind: string; pluginId?: string; purpose?: string }>;

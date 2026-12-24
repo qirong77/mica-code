@@ -10,30 +10,6 @@ import { withPathParams } from '../shared/endpoint-params.js'
 export const BROWSER_SERVICE_APP = 'mica-code-browser'
 export const BROWSER_SERVICE_VERSION = 1
 
-/** 「未知操作」时最多列几个相近的名字：再多就退化成一整份清单。 */
-const MAX_ACTION_SUGGESTIONS = 3
-
-/**
- * 模型最常写错的那几个同义词。它们的编辑距离与真实 action 名相距太远，算不出来；
- * 而这类错误占了「未知操作」的绝大多数（`press` / `goto` / `evaluate` 的别名）。
- */
-const ACTION_ALIASES = {
-  press: 'keys',
-  key: 'keys',
-  keyboard: 'keys',
-  hotkey: 'keys',
-  goto: 'navigate',
-  read: 'content',
-  readcontent: 'content',
-  getcontent: 'content',
-  text: 'content',
-  js: 'evaluate',
-  eval: 'evaluate',
-  execute: 'evaluate',
-  shot: 'screenshot',
-  capture: 'screenshot'
-}
-
 const ownerParam = {
   name: 'x-mica-owner',
   in: 'header',
@@ -595,63 +571,6 @@ export const BROWSER_GUIDE = [
   '具名动作里没有的能力走 cdp 动作：在同一个受控标签页上发原生 CDP 命令（method + params，如 Emulation.setDeviceMetricsOverride 设视口、Emulation.setTouchEmulationEnabled 模拟触摸），不要为此自己起无头 Chrome 或写 CDP 脚本。Browser.* / Target.* 域、关页面、禁用 Network / Page 域的命令会被拒绝，关窗关标签页仍用 closeTab / closeBrowser；隐藏窗口下不要用 Input.dispatchMouseWheel（会挂住，滚动用 scroll）。视口模拟留在该标签页上，用完调 Emulation.clearDeviceMetricsOverride；mobile:true 按手机规则算布局宽度（页面没有 viewport meta 时 innerWidth 是 980 而不是 390），只量窄视口可传 mobile:false 配 Emulation.setTouchEmulationEnabled 模拟 coarse pointer。',
   '用户关窗口只是隐藏（页面状态保留）；hideBrowser 同理，closeBrowser 才真正销毁。'
 ].join('\n')
-
-/**
- * 「未知操作」时给最接近的合法 action 名。
- *
- * 端点有 20 多条，模型凭印象写 `press` / `readContent` / `goto` 时，只回一句可用清单等于让它
- * 在 20 个名字里再猜一次；给出编辑距离最近的几个，通常一眼就能认出该用哪个。
- * 纯字符串计算，不做 IO，也不猜语义。
- */
-export function suggestActionIds(input, ids = BROWSER_ENDPOINTS.map((endpoint) => endpoint.id)) {
-  const target = normalizeActionName(input)
-  if (!target) return []
-  const byNormalized = new Map(ids.map((id) => [normalizeActionName(id), id]))
-
-  // 大小写/连字符写错（`listbrowsers`、`list-tabs`）先按归一化名认回来
-  const exact = byNormalized.get(target)
-  if (exact) return [exact]
-
-  // 同义词：`press` 与 `keys` 的编辑距离太远，只能靠这张小表
-  const alias = ACTION_ALIASES[target]
-  if (alias && byNormalized.has(normalizeActionName(alias))) {
-    return [byNormalized.get(normalizeActionName(alias))]
-  }
-
-  const scored = []
-  for (const id of ids) {
-    const candidate = id.toLowerCase()
-    const distance = editDistance(target, candidate)
-    const prefix = candidate.startsWith(target) || target.startsWith(candidate)
-    // 只有「差一两个字母」才算相近：阈值放宽到 1/3 长度会让 `nope` 命中 `type`
-    const limit = Math.max(1, Math.floor(candidate.length / 3))
-    if (!prefix && distance > limit) continue
-    scored.push({ id, score: prefix ? Math.min(distance, 1) : distance })
-  }
-  scored.sort((a, b) => a.score - b.score || a.id.localeCompare(b.id))
-  return scored.slice(0, MAX_ACTION_SUGGESTIONS).map((item) => item.id)
-}
-
-function normalizeActionName(value) {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '')
-}
-
-function editDistance(left, right) {
-  if (left === right) return 0
-  let previous = [...Array(right.length + 1).keys()]
-  for (let i = 1; i <= left.length; i++) {
-    const current = [i]
-    for (let j = 1; j <= right.length; j++) {
-      const cost = left[i - 1] === right[j - 1] ? 0 : 1
-      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost)
-    }
-    previous = current
-  }
-  return previous[right.length]
-}
 
 export function buildDocsMarkdown({ serviceUrl = '$MICA_BROWSER_URL' } = {}) {
   const lines = [

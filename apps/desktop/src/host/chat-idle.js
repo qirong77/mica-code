@@ -27,7 +27,6 @@ const PASSIVE_NOTIFICATIONS = new Set([
   'mica/subagentTasks/updated',
   'mica/waitTasks/updated',
   'mica/capabilities/updated',
-  'mica/pluginSettings/updated',
   'mica/sessionState/updated'
 ])
 

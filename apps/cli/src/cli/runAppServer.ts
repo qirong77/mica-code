@@ -229,7 +229,6 @@ export async function runAppServer(options: AppServerOptions): Promise<void> {
     MICA_SESSION_NOTIFICATIONS.contextUpdated,
     MICA_CAPABILITY_NOTIFICATIONS.updated,
     'mica/sessionState/updated',
-    'mica/pluginSettings/updated',
   ]);
   const DELTA_NOTIFICATION_METHODS: Record<string, string> = {
     'item/agentMessage/delta': 'delta',

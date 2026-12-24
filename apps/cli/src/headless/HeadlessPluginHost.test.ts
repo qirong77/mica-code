@@ -8,6 +8,7 @@ import { micaPlugin } from '@packages/mica-plugin/index.js';
 import { writePluginState } from '@packages/mica-plugin/PluginState.js';
 import { micaSkills } from '@packages/mica-skills/index.js';
 import { micaTools } from '@packages/mica-tools/index.js';
+import { micaContext } from '@packages/mica-context/index.js';
 import { micaRuntime } from '@packages/mica-runtime/index.js';
 import { micaSession } from '@packages/mica-session/index.js';
 import type { AgentRuntime } from '../agent/AgentRuntime.js';
@@ -275,6 +276,81 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
 
     const notices = (host.getConversationMessages() ?? []).filter((message) => message.role === 'notice');
     expect(notices.map((message) => message.content)).toEqual(['会话压缩：680K → 145K']);
+    await host.dispose();
+  });
+
+  // 压缩是「换一屏干净上下文」：上一次压缩的回执、重试结果、失败的长回复摘要都该跟着这次
+  // 压缩一起消失，只留下这次压缩的结论，而不是每压一次就多攒一行操作记录。
+  it('压缩落盘时清掉旧的过程回执，只留下这次压缩的结果', async () => {
+    const saveSpy = vi.fn(() => true);
+    let snapshot = {
+      providerId: 'test-provider',
+      protocol: 'openai_responses',
+      model: 'm',
+      effort: 'none',
+      role: 'default',
+      messageFormat: 'pi-ai-v1',
+      contextWindowSize: 100_000,
+      messages: [
+        { role: 'user', content: 'old task' },
+        { role: 'assistant', content: 'old answer' },
+      ],
+      usageHistory: [],
+      lastUsage: undefined,
+    };
+    vi.spyOn(micaContext.CompactionService.prototype, 'compact').mockResolvedValueOnce({
+      messages: [{ role: 'user', content: 'shortened' }],
+      beforeCount: 2,
+      afterCount: 1,
+      beforeTokenEstimate: 100_000,
+      afterTokenEstimate: 5_000,
+      savedTokenEstimate: 95_000,
+    } as never);
+    const oldNotices = [
+      {
+        role: 'notice',
+        content: '快速压缩完成：500K → 90K',
+        variant: 'compact',
+        status: 'success',
+        command: 'session-compact',
+      },
+      { role: 'notice', content: '重试成功（第 1/10 次）', variant: 'success', command: '/retry' },
+      {
+        role: 'notice',
+        content: '摘要生成失败',
+        variant: 'digest',
+        status: 'warning',
+        command: 'reply-digest:1',
+      },
+    ];
+
+    const { host } = await mount(
+      saveSpy,
+      {
+        getSnapshot: () => snapshot,
+        loadSnapshot: (next: typeof snapshot) => {
+          snapshot = next;
+        },
+        getSubagentUsageHistory: () => [],
+        estimateRequestOverheadTokens: () => 0,
+      },
+      { sessionMenuHost: true, runIdleTask: (task) => task() },
+      {
+        load: () => ({ snapshot: { conversationMessages: oldNotices } }) as never,
+      },
+    );
+
+    await host.sessionMenus.get('session-compact')?.run({ action: 'compact' });
+
+    const lastCall = saveSpy.mock.calls.at(-1) as unknown[] | undefined;
+    const saved = lastCall?.[0] as unknown as {
+      conversationMessages?: Array<{ role: string; content: string }>;
+    };
+    expect(
+      (saved.conversationMessages ?? [])
+        .filter((message) => message.role === 'notice')
+        .map((message) => message.content),
+    ).toEqual(['快速压缩完成：100K → 约 5K（清掉 95K）']);
     await host.dispose();
   });
 

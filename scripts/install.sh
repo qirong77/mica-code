@@ -9,7 +9,7 @@ set -eu
 REPO="${MICA_GITHUB_REPO:-qirong77/mica-code}"
 VERSION="${MICA_VERSION:-${1:-latest}}"
 INSTALL_DIR="${MICA_INSTALL_DIR:-$HOME/.local/bin}"
-PACKAGE_DIR="${MICA_PACKAGE_DIR:-$HOME/.local/lib/mica}"
+PACKAGE_DIR="${MICA_INSTALL_PACKAGE_DIR:-$HOME/.local/lib/mica}"
 BIN_NAME="${MICA_BIN_NAME:-mica}"
 
 need_cmd() {

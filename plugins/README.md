@@ -21,7 +21,7 @@
 
 [Mica Maccy](mica-maccy/README.md) 提供 macOS 本地剪贴板历史：⇧⌘C 或菜单栏图标唤出，搜索与预览文字、富文本、图片和文件引用，点一下复制、⌥ 点击回贴，固定与整理在右键菜单里，历史按 31 天自动过期。监听由桌面启动器独立承载，不依赖聊天会话；隐私过滤、存储与菜单栏行为都在插件内。
 
-[Scheduled Tasks](scheduled-tasks/README.md) 在侧栏 **Settings** 之后增加「定时任务」整页：每条任务有名称、指令、工作目录与一次 / 每天 / 每周的频率，编辑时实时预览下一次执行时间；到点由桌面启动器通过 `desktop.backgroundSessions` 的 `ctx.sessions.run` 开一条普通新会话执行（标记为无人值守，不向当前对话插消息，也不开放 `ask`），任务与运行记录分开保存（`plugin-data/scheduled-tasks/data.json`，CAS 写入）。支持暂停 / 恢复、立即运行、停止、按任务与状态筛选历史、回到结果会话；超过计划 60 秒的检查记为 skipped 不补跑，同任务不并发，进程退出遗留的 running 在下次启动收尾为 aborted。
+[Scheduled Tasks](scheduled-tasks/README.md) 在侧栏 **Settings** 之后增加「定时任务」整页：每条任务有名称、指令、工作目录与一次 / 每天 / 每周 / 每月（日期超出当月天数时取月末）的频率，编辑时实时预览下一次执行时间；到点由桌面启动器通过 `desktop.backgroundSessions` 的 `ctx.sessions.run` 开一条普通新会话执行（标记为无人值守，不向当前对话插消息，也不开放 `ask`），任务与运行记录分开保存（`plugin-data/scheduled-tasks/data.json`，CAS 写入）。支持暂停 / 恢复、立即运行、停止、按任务与状态筛选历史、回到结果会话；超过计划 60 秒的检查记为 skipped 不补跑，同任务不并发，进程退出遗留的 running 在下次启动收尾为 aborted。
 
 所有插件（含用户插件和一次性动作）自动接入宿主的 `operation.start/finish` 元数据日志， 新信封绑定装载版本及 pid/generation，后台重复 success/skipped/waiting合并为每分钟心跳计数；首次终态、失败、取消与状态转换不采样。覆盖工具/命令、面板/动作、菜单、后台 tick、数据、hook 与装配/释放；独立 MCP/launcher 不依赖主对话轨迹。内部步骤可调用 `ctx.operations?.run('固定操作名', task, { signal })`。禁止传正文、命令、路径、地址或异常原文；处理器完成不代表业务验收。随包页面/卡片/启动器的实际曝光与点击由共享容器记录，预取和轮询不算曝光。
 
@@ -309,7 +309,7 @@ checkpoint 摘要（工具过程不进摘要输入）。它只在能取得会话
 补发——不会被塞进正在重写的历史，也不会混进正在写的摘要。只有能跟客户端说话的常驻宿主（`mica app-server`）
 提供它，TUI 的输入队列本来就拦着、`mica exec` 没有第二轮，插件写 `agent.withMaintenance ? … : await task()`。
 `compactIdleHistory` 那条通路已经由宿主开好窗口（`reason: 'compaction'`、`label: '压缩'`），插件自己的耗时任务才需要显式用它。
-`subagents` 是委派子代理的入口（`ctx.subagents`）：注册类型、前台/后台跑一个、管后台任务。类型可用 `maxTurnContinuations` 指定达到默认 `maxTurns` 后的同上下文续跑次数（最多 2）；请求显式指定 `maxTurns` 时始终是硬上限。
+`subagents` 是委派子代理的入口（`ctx.subagents`）：注册类型、前台/后台跑一个、管后台任务。类型可声明 `maxTurns`；请求显式指定 `maxTurns` 时始终是硬上限。
 
 `ctx.subagents.tasks.restart(taskId)` 在原 owner 下创建带原任务和最近活动的替代任务，返回新任务 ID；这是新执行，不是断点续跑。它与 `tasks.get` 一样只能访问本插件的任务，任务不存在、仍在运行或无法重启时抛错；路径租约和跨进程防重复检查仍由宿主执行。
 机制（建子代理、用量记账、路径租约、完成回注）在宿主，插件只决定是否调用它、调用哪一类。

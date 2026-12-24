@@ -292,6 +292,40 @@ describe('compactIdleSessionHistory compaction modes', () => {
     expect(h.saveCurrent).toHaveBeenCalledOnce();
   });
 
+  it('先撤掉旧的过程回执，再写下这次压缩的回执', async () => {
+    const h = harness();
+    vi.spyOn(micaContext.CompactionService.prototype, 'compact').mockResolvedValueOnce(
+      estimate([piUser('shortened')], 90_000, 500),
+    );
+    const order: string[] = [];
+
+    await compactIdleSessionHistory({
+      agent: h.agent,
+      sessionController: h.sessionController,
+      pruneNotices: () => order.push('prune'),
+      afterApply: () => order.push('record'),
+    });
+
+    expect(order).toEqual(['prune', 'record']);
+  });
+
+  it('压不出东西时不动既有的过程回执', async () => {
+    const h = harness();
+    vi.spyOn(micaContext.CompactionService.prototype, 'compact').mockResolvedValueOnce(
+      estimate([piUser('task'), piAssistant('answer')], 90_000, 90_000),
+    );
+    const pruneNotices = vi.fn();
+
+    const outcome = await compactIdleSessionHistory({
+      agent: h.agent,
+      sessionController: h.sessionController,
+      pruneNotices,
+    });
+
+    expect(outcome).toMatchObject({ status: 'skipped', reason: 'no-gain' });
+    expect(pruneNotices).not.toHaveBeenCalled();
+  });
+
   it('withdraws a staged notice and restores memory on a rejected cloud compaction', async () => {
     const h = harness();
     const rollback = vi.fn();

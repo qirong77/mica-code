@@ -225,6 +225,13 @@ export async function compactIdleSessionHistory(input: {
     afterTokens: number;
     appliedModes?: CompactMessagesMode[];
   }) => void;
+  /**
+   * 真正落盘前的一次清场：撤掉上一次压缩、重试、失败的摘要留下的过程回执。
+   *
+   * 必须在 `afterApply` 之前调用——插件在那里写下这次压缩的回执。抛错会回滚这次压缩
+   * 并不落盘（与 `afterApply` 同一条路）。
+   */
+  pruneNotices?: () => void;
 }): Promise<IdleCompactOutcome> {
   const { agent, sessionController } = input;
   const mode = input.mode ?? 'quick';
@@ -314,6 +321,8 @@ export async function compactIdleSessionHistory(input: {
         ...snapshot, messages, displayUsage: rewrittenContextUsage(afterTokens, messages.length, snapshot.lastUsage),
         subagentUsageHistory: agent.getSubagentUsageHistory(),
       });
+      // 先清掉旧的过程回执，再让插件写这次压缩的回执：顺序反了会把刚写下的那条一起清掉。
+      input.pruneNotices?.();
       input.afterApply?.(summary);
       const conversationMessages = input.conversationMessages?.();
       const saved = sessionController.saveCurrent({

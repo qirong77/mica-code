@@ -49,7 +49,14 @@ export default function setup(ctx: PluginContext): void {
    * 会话还在；`afterApply` 让它在压缩落盘的同一次提交里写下去，压缩失败时一起撤回。
    */
   const recordResult = (message: string) => {
-    ctx.ui?.notice(message, { variant: 'compact', status: 'success', command: 'session-compact' });
+    // 回执说的是「现在压到多大」，不是「刚才发生了什么」：同一个 command 只留最新一条，
+    // 否则每压一次就多一行，翻旧对话时看到的全是操作日志。压缩失败时整条一起回滚。
+    ctx.ui?.notice(message, {
+      variant: 'compact',
+      status: 'success',
+      command: 'session-compact',
+      replace: true,
+    });
   };
 
   const runManualCompact = ({ action }: { action: string }) => {

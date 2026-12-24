@@ -17,7 +17,7 @@ import { countPluginOverrides, pickActivePlugin } from './sessionPluginNav'
  *
  * 两块都属于**当前会话**，不是应用级设置——同一应用里另一条会话照旧按默认值走。
  * 能力默认值在设置页的 Capabilities。插件一节按清单渲染：只有插件把设置项标成 `perSession`，它才会出现，
- * 因此自动压缩的阈值这类「每条会话可以不一样」的配置由插件自己声明，内核不认识它。
+ * 因此压缩模型这类「每条会话可以不一样」的配置由插件自己声明，内核不认识它。
  * 那几个插件是**左侧导航的子项**（挂在「插件」下面），内容区只画选中的那一个。
  *
  * 数据来自常驻 chat host 的 `mica/capabilities/get`；提交走对应的 set 方法，成功后
