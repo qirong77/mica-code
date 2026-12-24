@@ -1009,6 +1009,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .dialog-form .setting-row-control > .arco-input,
   .dialog-form .setting-row-control > .arco-input-group-wrapper,
+  .dialog-form .setting-row-control > .arco-select,
   .dialog-form .config-input-with-action {
     max-width: none;
   }

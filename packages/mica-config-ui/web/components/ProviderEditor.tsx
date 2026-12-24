@@ -154,7 +154,7 @@ export function ProviderEditor({
             {fields.id.trim() || '新的服务商'}
           </span>
           <span className="entry-row-protocol">{providerProtocolLabel(fields.protocol)}</span>
-          {fields.disabled ? <span className="entry-row-protocol">已禁用</span> : null}
+          {fields.disabled ? <span className="entry-row-protocol">已隐藏入口</span> : null}
           <span className="entry-row-meta" title={fields.apiBase}>
             {summaryText(fields)}
           </span>
@@ -185,10 +185,10 @@ export function ProviderEditor({
             />
           </SettingRow>
 
-          <SettingRow label="禁用" hint="开启后不会出现在模型选择中，也不会发送请求。" error={errorFor('disabled')}>
+          <SettingRow label="隐藏入口" hint="开启后不会出现在模型选择中，也不会发送请求。" error={errorFor('disabled')}>
             <Switch
               checked={fields.disabled}
-              label={`禁用服务商 ${fields.id || index + 1}`}
+              label={`服务商 ${fields.id || index + 1} 隐藏入口`}
               disabled={disabled}
               onChange={(next) => patch({ disabled: next })}
             />
