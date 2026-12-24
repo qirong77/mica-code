@@ -3,7 +3,6 @@ import askManifest from '../../plugins/ask/plugin.json';
 import browserControlManifest from '../../plugins/browser-control/plugin.json';
 import commitManifest from '../../plugins/commit/plugin.json';
 import computerUseManifest from '../../plugins/computer-use/plugin.json';
-import connectionsManifest from '../../plugins/connections/plugin.json';
 import floatingWindowManifest from '../../plugins/floatingwindow/plugin.json';
 import globalSearchManifest from '../../plugins/global-search/plugin.json';
 import maccyManifest from '../../plugins/mica-maccy/plugin.json';
@@ -47,7 +46,6 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(sshManifest),
   readManifest(subagentManifest),
   readManifest(computerUseManifest),
-  readManifest(connectionsManifest),
   readManifest(floatingWindowManifest),
   readManifest(globalSearchManifest),
   readManifest(maccyManifest),

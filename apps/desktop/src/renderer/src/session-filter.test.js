@@ -49,6 +49,27 @@ describe('侧栏会话筛选', () => {
     expect(picker).not.toContain('session-filter-time-tag')
   })
 
+  it('搜索沿用时间档与机器筛选，并在计数提示里说明时间窗口', () => {
+    expect(source).toContain('sessions: visibleSessions')
+    expect(source).toContain('sinceMs: searchSinceMs')
+    expect(source).toContain('仅搜索最近 ${sessionFilterMode(filterMode).label}内更新过的会话')
+  })
+
+  it('搜索范围是一整条等分分段轨，与上方时间档同一条左右边缘', () => {
+    const scope = css.match(/\.session-search-scope\s*\{([^}]*)\}/)?.[1]
+    expect(scope).toMatch(/display:\s*flex/)
+    expect(scope).toMatch(/gap:\s*6px/)
+    const track = css.match(/\.session-search-scope-track\s*\{([^}]*)\}/)?.[1]
+    expect(track).toMatch(/flex:\s*1/)
+    expect(track).toMatch(/height:\s*30px/)
+    const option = css.match(/\.session-search-scope-option\s*\{([^}]*)\}/)?.[1]
+    expect(option).toMatch(/flex:\s*1/)
+    expect(option).toMatch(/height:\s*30px/)
+    expect(option).toMatch(/background:\s*var\(--color-overlay\)/)
+    expect(option).toMatch(/font-size:\s*13px/)
+    expect(css).toContain(".session-search-scope-option[aria-pressed='true']")
+  })
+
   it('漏斗弹层保留机器和项目筛选', () => {
     expect(panel).toContain('session-filter-card-head')
     expect(picker).toContain('data-session-filter-card')
@@ -69,7 +90,7 @@ describe('侧栏会话筛选', () => {
     expect(source).toContain('<SessionFilterPopover')
   })
 
-  it('筛选面板像 Connections 一样贴侧栏右边展开并与按钮顶部对齐', () => {
+  it('筛选面板贴着侧栏右边展开并与按钮顶部对齐', () => {
     expect(picker).toContain('<SidebarCardPopover')
     expect(picker).toContain('anchorRef={anchorRef}')
     expect(picker).not.toContain('position="br"')
@@ -109,7 +130,7 @@ describe('侧栏会话筛选', () => {
     expect(css).toMatch(/@media \(pointer: coarse\)\s*\{\s*\.session-filter-time-tag\s*\{[^}]*min-height:\s*36px/)
   })
 
-  it('使用与 Connections 一致的不透明卡片表面', () => {
+  it('使用与运行电脑弹窗一致的不透明卡片表面', () => {
     const layout = css.match(/\.session-filter-card\s*\{([^}]*)\}/)?.[1]
     expect(layout).toBeDefined()
     expect(layout).toMatch(/background:\s*var\(--color-panel\)/)
@@ -132,18 +153,18 @@ describe('侧栏会话筛选', () => {
     expect(source).toContain('onMachineChange={(machineId) =>')
   })
 
-  it('新建机器先关掉筛选浮层，再打开 Connections', () => {
+  it('登记新电脑先关掉筛选浮层，再打开 mica-server 设置', () => {
     const calls = []
     expect(
       chooseMachineOption(NEW_MACHINE_OPTION, {
         close: () => calls.push('close'),
-        onNewMachine: () => calls.push('connections'),
+        onNewMachine: () => calls.push('mica-server'),
         onMachineChange: () => calls.push('machine')
       })
     ).toBe('new-machine')
-    expect(calls).toEqual(['close', 'connections'])
+    expect(calls).toEqual(['close', 'mica-server'])
     expect(app).toMatch(
-      /onNewMachine=\{\(\) => \{\s*closeMobileDrawer\(\)\s*openConfigPage\('plugins', 'connections'\)\s*\}\}/
+      /onNewMachine=\{\(\) => \{\s*closeMobileDrawer\(\)\s*openConfigPage\('plugins', 'mica-server'\)\s*\}\}/
     )
   })
 

@@ -72,15 +72,15 @@
 
 - 主桌面结构切换用 `--motion-panel`（280ms）。`.workspace-grid` 只收放网格首列，侧栏本身始终以用户设置的展开宽度右对齐；顶栏开关用同曲线平移。`body.is-resizing-sidebar` 关闭这两处过渡，拖动仍由 `--mica-sidebar-width` 驱动。手机抽屉和分享页不使用该网格。
 - `CollapsePreview` 与 `Collapse` 共用网格折叠机制，预览按行高保留、正文不卸载，仅折起多出的部分。主对话与会话列表的渐隐只画在有更多内容的那一侧，不盖住吸顶栏、不拦截点击。状态图标在工具行尾固定占位，流式文本与计时刷新不重播入场。
-- 全站一套 token：`assets/app.css` 的 `@theme` 里定义 `--default-transition-duration` / `--default-transition-timing-function`（Tailwind 的 `transition-*` 工具类默认取这两项，JSX 里已有的 `transition-colors` 因此自动跟随）与 `--ease-soft` / `--ease-emphasized` / `--ease-exit`；`:root` 里定义 `--motion-fast`（90ms，按压与悬浮）/ `--motion-base`（140ms，浮层与切页）/ `--motion-slow`（200ms，整块入场）。
-- 入场只写在一个地方：`app.css` 末尾的「动效」段。`@keyframes motion-pop-in`（浮层，4px + 0.98）、`motion-rise-in`（切页与卡片，5px）、`motion-toast-in`（顶部通知）、`motion-fade-in`（设置页、终端面板）。新面板要入场就在那里加它的类名，别在组件文件里另写 keyframes。
-- 入场靠 `animation` 而不是 `transition`：元素挂载即播，`display: none → flex` 切回可见时也会重播，所以 `App.jsx` 里那些常驻实例（对话 / 统计 / 文件靠 `visible` 切 display）不需要 JS 配合。除了折叠（见下一条），退场一律不做——退场要留 DOM 等动画跑完，每处卸载都得改成延迟卸载，代价大于收益。
+- 全站一套 token：`assets/app.css` 的 `@theme` 里定义 `--default-transition-duration` / `--default-transition-timing-function`（Tailwind 的 `transition-*` 工具类默认取这两项，JSX 里已有的 `transition-colors` 因此自动跟随）与 `--ease-soft` / `--ease-emphasized` / `--ease-exit`；`:root` 里定义 `--motion-fast`（90ms，按压与悬浮）/ `--motion-base`（140ms，浮层与切页）/ `--motion-slow`（200ms，整块入场）/ `--motion-panel`（280ms，终端抽屉与侧栏）。
+- 入场只写在一个地方：`app.css` 末尾的「动效」段。`@keyframes motion-pop-in`（浮层、右键菜单、选择器，4px + 0.98）、`motion-rise-in`（切页、卡片、提问卡与排队项，5px）、`motion-pane-in`（对话区里打开的文件，横向 12px）、`motion-swap-in`（内容替换，3px）、`motion-toast-in`（顶部通知）、`motion-fade-in`（设置页、图片遮罩与选择器遮罩）。新面板要入场就在那里加它的类名，别在组件文件里另写 keyframes。
+- 入场默信用 `animation`：元素挂载即播，`display: none → flex` 切回可见时也会重播，所以 `App.jsx` 里那些常驻实例（对话 / 统计 / 文件靠 `visible` 切 display）不需要 JS 配合。**自绘面板里唯一的退场是终端抽屉**：外层高度在设定值与 0 之间过渡，用 `@starting-style` 补首次挂载的起始帧，结束时才把 `visibility` 切掉（`step-end`），内层保持固定高度让 xterm 不被反复 resize；其它面板仍然只做入场，不为退场引入延迟卸载（Arco 弹窗自带的开合动画不在此列）。
 - **折叠 / 展开只用 `renderer/src/Collapse.jsx`**，不要各写一套 `max-height` 或量高度：它用 `grid-template-rows: 0fr ↔ 1fr` 让浏览器自己解算内容高度（`app.css` 的 `.motion-collapse`），收起时延迟 160ms 再卸载内容，展开时先以 0fr 挂上一帧再放开。树（文件树目录、会话分组、Git 面板根）、侧栏分区、回合日志都走它；给新面板加折叠时包一层 `<Collapse open={...}>` 即可。收起过程中内容带 `aria-hidden` 且不接收点击。文件树的懒加载依赖「收起时内容不挂载」，别把 `Collapse` 换成常驻 DOM。
 - 可旋转的箭头（`rotate-90` 切换）要带 `transition-transform`：Tailwind v4 把 `rotate-90` 编译成独立的 `rotate` 属性，而 `transition-transform` 的 `transition-property` 含 `rotate`，两者才配得上；只写 `rotate-90` 是瞬间翻转。
 - 页签 / 筛选切换后的内容用 `.motion-swap-in`（淡入 + 抬 3px，140ms）：例如统计页切换会话筛选后的会话明细。它只在元素**新挂载**时播——同类型元素复用同一个 DOM 节点时不会重播，所以换内容的分支要真正换组件或加 `key`。
 - 图表里的数据条用 `.motion-bar`（从 `scaleX(0)` 长到目标宽度，200ms；右对齐的底纹条用 `.motion-bar-right`）。目标宽度仍然由行内 `style` 给出，动画只负责「从没有到有」；不要改成过渡 `width`，一屏几十条会逐帧重排。
 - 列表行、树行、菜单项、页签的悬浮 / 选中 / 拖拽变淡由 `app.css` 里 `[role='treeitem']` / `option` / `menuitem` / `tab` 的统过渡覆盖（90ms），新树行只要写对 `role` 就自动有；不要给每行再加一遍 `transition-colors`。
-- 只动 `opacity` / `transform` / 颜色。宽高、位置、间距不参与过渡：终端面板高度、侧栏宽度、对话滚动位置都由 JS 量出来写进样式，过渡它们会在量到的瞬间打架（xterm 只淡入、不做位移）。
+- 默认只动 `opacity` / `transform` / 颜色。宽高、位置、间距不参与过渡：侧栏宽度、对话滚动位置都由 JS 量出来写进样式，过渡它们会在量到的瞬间打架。唯一例外是终端抽屉的高度——它由 `--terminal-height` 驱动，内层固定成展开后的高度，所以动画期间只是被裁切，xterm 的 ResizeObserver 看不到尺寸变化；拖动高度时 `body.is-resizing-terminal` 关掉过渡。
 - 浮层的 `transform-origin` 跟着锚点：`.chat-popover` 是 bottom right，`.chat-completion-palette` 是 bottom left，`.quick-pick-panel` 是 top center。统一成 center 会让它们像从中间弹出来。
 - 按压反馈只给 `.arco-btn:not(.mica-arco-row)`：整行按钮缩一下会让整行文字跟着抖，那种场景本来就是背景色在反馈。
 - 统计页的概览卡片和明细分区入场（`.stats-panel` / `.stats-section`，按 `.stats-overview` / `.stats-modules` 的 `:nth-child` 28ms 步进）写在 `stats/stats.css`，keyframes 仍取 `app.css` 的 `motion-rise-in`。

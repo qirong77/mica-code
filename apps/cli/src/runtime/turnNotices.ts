@@ -27,16 +27,17 @@ export type NoticeUpsertOptions = {
 };
 
 /**
- * 压缩这类「重写上下文」的操作会顺手撤掉的过程回执：请求级重试的结果、失败的长回复摘要。
+ * 压缩这类「重写上下文」的操作会顺手撤掉的过程回执：请求级重试的结果、长回复摘要。
  *
- * 它们说的是「刚才那次操作怎样」，不是对话内容。压缩成功之后用户已经换了一屏上下文，
- * 往下翻却还是上次压缩、上上次重试留下的行，读起来就是一屏操作日志。
+ * 它们说的是「刚才那次操作怎样」，不是对话内容；摘要也只是某一轮回复的派生结果——
+ * 压缩之后原回复可能已经折进 checkpoint，再留着摘要卡只会把对话顶掉。
+ * 生成中的摘要（`running`）不在这里：它还没有结果可清，收尾时照旧落成一张新卡。
  * 压缩自己的回执不在这里：它由插件带 `replace` 写（同一个 command 只留最新一条），
  * 这次的回执因此替换掉上一次，而不是被这里清空。
  */
 export function isProcessReceipt(notice: TurnNotice): boolean {
   if (notice.command === TURN_RETRY_NOTICE_COMMAND) return true;
-  return notice.variant === 'digest' && (notice.status === 'warning' || notice.status === 'error');
+  return notice.variant === 'digest' && notice.status !== 'running';
 }
 
 /**

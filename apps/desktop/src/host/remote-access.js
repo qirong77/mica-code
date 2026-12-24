@@ -9,7 +9,7 @@
  * 会话 / 界面状态一样属于用户级配置，换一个外壳（`node out/server/index.mjs` 直接起）也该
  * 读到同一份。
  *
- * 文件里存明文口令。它是访问口令而不是用户密码：本机窗口会把它回显在 Connections 卡片里
+ * 文件里存明文口令。它是访问口令而不是用户密码：本机窗口会把它回显在「运行电脑」弹窗里
  * （「别人该输什么」本来就要让用户看得见），忘记时也可以直接改文件。磁盘权限按 0600 写。
  */
 
@@ -31,6 +31,7 @@ import {
   normalizeRemoteAccessPolicy,
   withGeneratedSecret
 } from './remote-access-core.js'
+import { isPrivateLanAddress } from './access-core.js'
 
 /** 缓存：每次请求都会读策略，不能每次都碰磁盘；文件 mtime 变了才重读。 */
 let cache = null
@@ -143,7 +144,14 @@ function reachableAddresses(port) {
       rows.push(`http://${entry.address}:${listenPort}`)
     }
   }
-  return rows.sort()
+  // 弹窗只显示第一条地址。`169.254.*` 是链路本地（通常只在点对点/没有 DHCP 的网段出现），
+  // 不该排在真实的 192.168 / 10 / 172.16 前面；私网地址优先，其余按字符串稳定排序。
+  const rank = (url) => {
+    const host = new URL(url).hostname
+    if (isPrivateLanAddress(host)) return 0
+    return host.startsWith('169.254.') ? 2 : 1
+  }
+  return rows.sort((left, right) => rank(left) - rank(right) || left.localeCompare(right))
 }
 
 /** 运行时端口：由 server 启动（含端口回退）后告知，用来拼「别人能连到」的地址。 */

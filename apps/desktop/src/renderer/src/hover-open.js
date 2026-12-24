@@ -118,5 +118,12 @@ export function useHoverOpen({ enabled = true, open, onOpen, onClose, triggerRef
     }
   }
 
-  return { byHover, hoverProps }
+  /** 点击打开时调用：转成「用户打开」，鼠标再移开也不收。 */
+  const pin = useCallback(() => {
+    clearOpenTimer()
+    clearCloseTimer()
+    setByHover(false)
+  }, [clearCloseTimer, clearOpenTimer])
+
+  return { byHover, hoverProps, pin }
 }

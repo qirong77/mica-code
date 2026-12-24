@@ -105,7 +105,7 @@ describe('mica-server computer picker', () => {
     ).toMatchObject({ label: 'Travel Mac', machineId: 'machine-b' });
   });
 
-  it('loads the composer catalog from mica-server rather than Connections data', async () => {
+  it('loads the composer catalog from the mica-server machine registry', async () => {
     const api = {
       currentHost: () => 'http://127.0.0.1:8896',
       web: {
@@ -156,7 +156,7 @@ describe('mica-server computer picker', () => {
     expect(api.client.openWindow).not.toHaveBeenCalled();
   });
 
-  it('never falls back to the Connections address book', async () => {
+  it('never falls back to a local address book', async () => {
     const api = {
       currentHost: () => 'http://127.0.0.1:8896',
       web: {
@@ -200,5 +200,59 @@ describe('mica-server computer picker', () => {
     opened.props.onClick();
     expect(render().props['aria-expanded']).toBe(false);
     expect(api.web.read).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows this runtime’s LAN access switch and passcode inside the picker', async () => {
+    const api = {
+      web: {
+        read: vi.fn(async () => ({
+          configured: true,
+          currentMachineName: 'Studio',
+          machines: [{ machineId: 'machine-b', machineName: 'Travel', online: true }],
+        })),
+      },
+      // 控制局域网访问不依赖原生客户端桥：Web 页面的 `plugin-host:access-*` 也走同一份策略。
+      access: {
+        get: vi.fn(async () => ({
+          enabled: true,
+          password: '0000',
+          addresses: ['http://192.168.1.8:8896'],
+        })),
+        set: vi.fn(async (next) => ({
+          enabled: next?.enabled ?? true,
+          password: next?.password ?? '0000',
+        })),
+      },
+    };
+    const render = () => {
+      hooks.cursor = 0;
+      hooks.effects = [];
+      const tree = Composer({
+        api,
+        QuickPickDialog: ({ children }: { children: unknown }) => children,
+      });
+      for (const effect of hooks.effects) effect();
+      return tree;
+    };
+    render();
+    await vi.waitFor(() => expect(api.access.get).toHaveBeenCalledTimes(1));
+    render();
+    const trigger = elements(render()).find((element) =>
+      String(element.props['aria-label'] || '').startsWith('运行电脑：'),
+    )!;
+    trigger.props.onClick();
+
+    const opened = render();
+    const toggle = elements(opened).find((element) => element.props.label === '本机局域网访问');
+    expect(toggle).toBeTruthy();
+    expect(toggle?.props.checked).toBe(true);
+    const passcode = elements(opened).find(
+      (element) => element.props.placeholder === '访问口令',
+    );
+    expect(passcode?.props.value).toBe('0000');
+    expect(JSON.stringify(opened)).toContain('192.168.1.8:8896');
+
+    await toggle!.props.onChange(false);
+    expect(api.access.set).toHaveBeenCalledWith({ enabled: false });
   });
 });

@@ -28,7 +28,8 @@ export function submenuPosition(anchor, w, h, viewportWidth, viewportHeight) {
  * 画布底、1px 描边、6px 圆角与浅投影），与 `FloatingMenu` / Arco 菜单同色同形。
  * 位置、层级与最小宽度由调用处补。
  */
-export const conversationMenuSurface = 'fixed flex flex-col mica-picker-surface p-1'
+export const conversationMenuSurface =
+  'conversation-menu-surface fixed flex flex-col mica-picker-surface p-1'
 
 /**
  * 右键动作菜单的表面 —— 主会话正文的右键菜单就是它，会话侧栏 / 列表只能复用它，
@@ -71,7 +72,6 @@ export function ConversationMenu({ x, y, onClose, children }) {
       className={`${conversationMenuSurface} z-[10000] min-w-[220px]`}
       style={{ left: pos.x, top: pos.y }}
       role="menu"
-      data-no-chat-focus
       onPointerDown={(event) => event.stopPropagation()}
     >
       {children}

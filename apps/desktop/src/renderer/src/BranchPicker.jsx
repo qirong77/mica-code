@@ -44,7 +44,8 @@ export function BranchPicker({
   canOperate,
   onChanged,
   onClose,
-  anchorRef = null
+  anchorRef = null,
+  autoFocus = true
 }) {
   const [refs, setRefs] = useState({ branches: [], tags: [] })
   const [query, setQuery] = useState('')
@@ -87,11 +88,16 @@ export function BranchPicker({
     setQuery('')
     setSelected(0)
     load()
-    inputRef.current?.focus()
     return () => {
       requestRef.current += 1
     }
   }, [load])
+
+  // 悬停预览打开时保持草稿焦点：面板还停在按钮旁边，用户点进来才接管键盘。
+  // 点击会把 autoFocus 从 false 翻回 true，此时只补焦点，不重新拉一遍分支列表。
+  useEffect(() => {
+    if (autoFocus) inputRef.current?.focus()
+  }, [autoFocus])
 
   const items = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase()

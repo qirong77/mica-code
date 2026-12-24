@@ -88,7 +88,20 @@ describe('JSX 钩子', () => {
     expect(source('FilesView.jsx')).toContain('files-view ')
     expect(source('App.jsx')).toContain('terminal-panel ')
     expect(source('App.jsx')).toContain('config-page-overlay ')
+    expect(source('App.jsx')).toContain('document-pane-enter')
+    expect(source('EditorTerminal.jsx')).toContain('terminal-panel ')
+    expect(source('PluginPage.jsx')).toContain('plugin-page-enter')
+    expect(source('ConversationMenu.jsx')).toContain('conversation-menu-surface')
+    expect(source('SessionQuickOpen.jsx')).toContain('data-session-quick-open')
     expect(source('FloatingMenu.jsx')).toContain('floating-menu ')
+  })
+
+  it('终端抽屉用高度过渡，内层固定高度避免 xterm 反复 resize', () => {
+    expect(source('App.jsx')).toContain('terminal-panel-inner')
+    expect(source('EditorTerminal.jsx')).toContain('terminal-panel-inner')
+    expect(MOTION_CSS).toMatch(/\.terminal-panel \{[\s\S]*height: 0;/)
+    expect(MOTION_CSS).toContain('height: var(--terminal-height);')
+    expect(MOTION_CSS).toContain('@starting-style')
   })
 
   it('顶部通知走 Arco Message，不再自绘卡片与入场动画', () => {

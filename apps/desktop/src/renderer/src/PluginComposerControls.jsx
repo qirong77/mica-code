@@ -31,7 +31,8 @@ function ComposerControl({ pluginId, session, ...props }) {
           api={api}
           session={session}
           QuickPickDialog={QuickPickDialog}
-          // 仅供主动使用悬停预览的插件，普通工具栏按钮通过点击打开。
+          // 插件控件可以选择悬停预览：与宿主工具栏共用一份延迟与收起规则，
+          // 悬停展开时靠 `byHover` 跳过 autoFocus。
           useHoverOpen={useHoverOpen}
           {...props}
         />

@@ -7,7 +7,7 @@ const base = import.meta.env.BASE_URL;
 <DocLayout
   title="远程与手机访问"
   active="remote-access"
-  description="通过 Connections 连接开发机，了解会话分享、访问口令与远程操作的范围。"
+  description="通过「运行电脑」连接开发机，了解会话分享、局域网访问口令与远程操作的范围。"
 >
   <h1>远程与手机访问</h1>
   <p class="lead">
@@ -26,9 +26,14 @@ const base = import.meta.env.BASE_URL;
       </thead>
       <tbody>
         <tr>
-          <td>Connections 直连</td>
-          <td>设备可以直接访问开发机，例如同一局域网。</td>
-          <td>打开主机地址，输入访问口令；也可从另一台 Mica 的 Connections 添加地址。</td>
+          <td>运行电脑（会话服务中继）</td>
+          <td>同一账号下有多台已登记的电脑，想直接切到另一台继续工作。</td>
+          <td>在输入框上方打开「运行电脑」，选择目标电脑；请求经 Session Service 中继，不需要地址或端口直连。</td>
+        </tr>
+        <tr>
+          <td>局域网 / 公网直连</td>
+          <td>手机或另一台设备用浏览器打开完整工作区。</td>
+          <td>在「运行电脑」弹窗底部开启「局域网访问」并设置口令，再打开它显示的地址。</td>
         </tr>
         <tr>
           <td>会话分享链接</td>
@@ -55,7 +60,7 @@ const base = import.meta.env.BASE_URL;
       ；要被其他设备连接，服务必须监听可达的网络地址。
     </li>
     <li>
-      在侧栏打开 <strong>Connections</strong>，启用<strong>局域网/公网可访问</strong>。
+      在开发机的输入框上方打开<strong>运行电脑</strong>，在弹窗底部启用<strong>局域网访问</strong>。
     </li>
     <li>
       修改初始访问口令 <code>0000</code>。输入新口令后回车或移出输入框保存。
@@ -63,8 +68,9 @@ const base = import.meta.env.BASE_URL;
     <li>在另一台设备打开卡片显示的主机地址，输入口令进入工作区。实际端口以启动日志为准。</li>
   </ol>
   <p>
-    如果另一台电脑也运行 Mica，可在它的 Connections
-    中添加这个地址，探测后打开对应运行时。手机浏览器会使用移动布局，操作的仍是相同的会话和工作区。
+    如果另一台电脑也运行 Mica，也可以直接在那台电脑的「运行电脑」里选择已登记的开发机，
+    请求会经 Session Service 中继过去，不必填写地址。手机浏览器打开上面的局域网地址时会使用移动布局，
+    操作的仍是相同的会话和工作区。
   </p>
   <figure class="mobile-figure">
     <img
@@ -87,7 +93,7 @@ const base = import.meta.env.BASE_URL;
     Tunnel 或一台带公网地址的机器都可以，出口对外只留 HTTPS。
   </p>
   <p>
-    暴露时必须自己补两层：一层 TLS，一层口令（Connections 里的访问口令，或反代上的 Basic
+    暴露时必须自己补两层：一层 TLS，一层口令（「运行电脑」弹窗里的访问口令，或反代上的 Basic
     Auth）。运行时的接入判定把本机连接当作整台机器，把 <code>8787</code> 无鉴权地开到公网等于把自己的 shell
     交出去。反代改写 <code>Host</code> 时还要注意运行时的 Host/Origin 校验。
   </p>

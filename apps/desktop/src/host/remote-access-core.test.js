@@ -200,8 +200,8 @@ describe('remoteAccessDecision', () => {
     expect(remoteAccessDecision({ policy: on, pathname: '/plugin/demo/api/overview', hasShare: true })).toBe('login')
   })
 
-  // 侧栏 Connections 连另一台机器时，是先探活再开窗的：探活若被口令挡住，
-  // 那个功能就永远只能报「连接失败」，无论对方配置得多正确。
+  // 外壳切换到另一台运行时前要先探活：探活若被口令挡住，那个地址就永远只能
+  // 报「连接失败」，无论对方配置得多正确。
   it('lets any remote client read the health fingerprint', () => {
     for (const policy of [off, on]) {
       expect(remoteAccessDecision({ policy, pathname: '/api/health' })).toBe('allow')

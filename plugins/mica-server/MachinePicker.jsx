@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input } from '@mica-config-ui/web';
-import { LoaderCircle, Monitor, Server } from 'lucide-react';
+import { Button, Input, Switch as ConfigSwitch } from '@mica-config-ui/web';
+import { LoaderCircle, Monitor, Server, Wifi } from 'lucide-react';
 
 function peerTitle(machine) {
   return machine.machineName || machine.label || machine.value || machine.machineId || '未命名电脑';
+}
+
+/**
+ * 宿主没给悬停能力时（老入口、单测直接调用）只保留「点开」，不绑任何指针事件。
+ * @param {Record<string, unknown>} _options 与宿主 `useHoverOpen` 同一份入参，这里用不上。
+ */
+function noHoverOpen(_options) {
+  return { byHover: false, hoverProps: {}, pin: () => {} };
 }
 
 function currentRemoteMachineId() {
@@ -39,11 +47,11 @@ export function selectableMachines(catalog, currentMachineId = '') {
 /**
  * Account-level computer selector for the composer.
  *
- * The machine list comes from mica-server's Session Service registration. The
- * local Connections card is intentionally not involved: it remains a LAN
- * runtime address book, not the account's computer identity model.
+ * The machine list comes from mica-server's Session Service registration.
+ * The LAN access switch at the bottom controls the runtime that serves this
+ * page; it is not a second computer identity model.
  */
-export function Composer({ api, QuickPickDialog }) {
+export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen = noHoverOpen }) {
   const anchorRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [catalog, setCatalog] = useState({
@@ -54,6 +62,16 @@ export function Composer({ api, QuickPickDialog }) {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const inputRef = useRef(null);
+  // 局域网访问策略属于页面所在的这台运行时（`api.access` 就是宿主的同一份策略）。
+  // Web 页面也能读写：`plugin-host:access-*` 在服务端的 invoke 通道里同样注册。
+  const canControlAccess = typeof api?.access?.get === 'function';
+  const [access, setAccess] = useState(null);
+  const [accessDraft, setAccessDraft] = useState('');
+  const [accessBusy, setAccessBusy] = useState(false);
+  const [accessError, setAccessError] = useState('');
+  const [accessSaved, setAccessSaved] = useState(false);
+  const accessWriting = useRef(false);
 
   const refresh = async () => {
     try {
@@ -73,6 +91,43 @@ export function Composer({ api, QuickPickDialog }) {
   useEffect(() => {
     void refresh();
   }, [api]);
+
+  const refreshAccess = async () => {
+    if (!canControlAccess) return;
+    try {
+      const value = await api.access.get();
+      setAccess(value);
+      setAccessDraft(value?.password ?? '');
+      setAccessError('');
+    } catch (caught) {
+      setAccessError(caught?.message || String(caught));
+    }
+  };
+
+  useEffect(() => {
+    if (!canControlAccess) return undefined;
+    let alive = true;
+    void api.access
+      .get()
+      .then((value) => {
+        if (!alive) return;
+        setAccess(value);
+        setAccessDraft(value?.password ?? '');
+      })
+      .catch((caught) => {
+        if (alive) setAccessError(caught?.message || String(caught));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api, canControlAccess]);
+
+  // 「已保存」只是确认，不是状态：一会儿自己收起来。
+  useEffect(() => {
+    if (!accessSaved) return undefined;
+    const timer = setTimeout(() => setAccessSaved(false), 1800);
+    return () => clearTimeout(timer);
+  }, [accessSaved]);
 
   const remoteMachine = currentRemoteMachineId();
   const currentMachineName = catalog.currentMachineName;
@@ -100,6 +155,24 @@ export function Composer({ api, QuickPickDialog }) {
     setQuery('');
     setOpen(false);
   };
+  // 悬停预览与底栏的项目目录 / 分支选择器同一套规则（见 renderer/src/hover-open.js）：
+  // 160ms 后展开、指针离开 600ms 后收起、焦点落进面板就交给用户。面板与判断都由宿主提供，
+  // 插件只把按钮 ref 交出去。
+  const hover = useHoverOpen({
+    enabled: !isMobile && !busy,
+    open,
+    onOpen: () => {
+      setOpen(true);
+      void refresh();
+      void refreshAccess();
+    },
+    onClose: closePicker,
+    triggerRef: anchorRef,
+  });
+  // 悬停只是预览；点按钮把它钉住之后再把焦点交给搜索框，别让鼠标扫过就换掉输入位置。
+  useEffect(() => {
+    if (open && !hover.byHover) inputRef.current?.focus();
+  }, [open, hover.byHover]);
 
   const select = async (machine) => {
     const machineId = typeof machine?.machineId === 'string' ? machine.machineId.trim() : '';
@@ -117,6 +190,8 @@ export function Composer({ api, QuickPickDialog }) {
     try {
       const target = new URL('/', window.location.origin);
       target.searchParams.set('remoteMachine', machineId);
+      // 只是给那扇窗的标题与顶栏看的显示名，不参与任何权限判定。
+      target.searchParams.set('remoteMachineName', peerTitle(machine));
       if (api.client) await api.client.openWindow(target.toString());
       else await api.open(target.toString());
       setOpen(false);
@@ -128,19 +203,51 @@ export function Composer({ api, QuickPickDialog }) {
     }
   };
 
+  const patchAccess = async (next) => {
+    if (!canControlAccess || accessWriting.current) return;
+    accessWriting.current = true;
+    const submittedDraft = accessDraft;
+    setAccessBusy(true);
+    setAccessSaved(false);
+    setAccessError('');
+    try {
+      const written = await api.access.set(next);
+      setAccess((previous) => ({ ...(previous ?? {}), ...written }));
+      setAccessDraft((previous) =>
+        previous === submittedDraft ? (written?.password ?? '') : previous,
+      );
+      setAccessSaved(true);
+    } catch (caught) {
+      setAccessError(caught?.message || String(caught));
+    } finally {
+      accessWriting.current = false;
+      setAccessBusy(false);
+    }
+  };
+
+  const accessEnabled = access?.enabled === true;
+  const accessAddress = access?.addresses?.[0] ?? '';
+  const saveAccessPassword = () => {
+    const next = accessDraft.trim();
+    if (!next || next === (access?.password ?? '')) return;
+    void patchAccess({ password: next });
+  };
+
   return (
     <div className="relative flex min-w-0 items-center">
       <Button
         ref={anchorRef}
+        {...hover.hoverProps}
         variant="ghost"
         disabled={busy !== ''}
         title={`运行电脑：${title}`}
         aria-label={`运行电脑：${title}`}
         aria-expanded={open}
         onClick={() => {
-          if (open) return closePicker();
-          setOpen(true);
-          void refresh();
+          hover.pin();
+          const next = !open;
+          setOpen(next);
+          if (next) void refresh();
         }}
       >
         {busy ? <LoaderCircle size={13} className="animate-spin" /> : <Server size={13} />}
@@ -153,11 +260,15 @@ export function Composer({ api, QuickPickDialog }) {
           anchorRef={anchorRef}
           portal
           onBackdrop={() => !busy && closePicker()}
-          className="w-80"
+          className="quick-pick-machine-dialog"
         >
           <div className="quick-pick-machine-search p-2">
             <Input
-              autoFocus
+              ref={(instance) => {
+                inputRef.current = instance?.dom ?? null;
+              }}
+              // 悬停预览展开时别把焦点从草稿里抢到搜索框：鼠标扫过按钮不该改变输入位置。
+              autoFocus={!hover.byHover}
               value={query}
               placeholder="搜索会话服务里的电脑"
               onChange={setQuery}
@@ -212,6 +323,66 @@ export function Composer({ api, QuickPickDialog }) {
             )}
           </div>
           {error && <div className="px-3 pb-2 text-xs text-danger">{error}</div>}
+          {canControlAccess && (
+            <div
+              className="quick-pick-machine-access border-t border-line"
+              title="允许同一局域网里的设备输入口令后打开这台电脑的完整界面"
+            >
+              <div className="flex items-center gap-2 px-3 py-2">
+                <Wifi size={12} className="shrink-0 text-fg-muted" />
+                <span className="min-w-0 flex-1 text-[11px] text-fg-soft">本机局域网访问</span>
+                {accessSaved && <span className="shrink-0 text-[10px] text-success">已保存</span>}
+                <span className="mica-config-ui is-embed quick-pick-access-switch">
+                  <ConfigSwitch
+                    checked={accessEnabled}
+                    label="本机局域网访问"
+                    disabled={!access || accessBusy}
+                    onChange={(next) => void patchAccess({ enabled: next })}
+                  />
+                </span>
+              </div>
+              {accessEnabled && (
+                <div className="px-3 pb-2">
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      value={accessDraft}
+                      spellCheck={false}
+                      maxLength={64}
+                      aria-label="访问口令"
+                      placeholder="访问口令"
+                      className="text-input min-w-0 flex-1"
+                      onChange={setAccessDraft}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                          event.preventDefault();
+                          saveAccessPassword();
+                        }
+                      }}
+                      onBlur={saveAccessPassword}
+                    />
+                    <span className="shrink-0 text-[10px] text-fg-dim">回车保存</span>
+                  </div>
+                  {accessAddress ? (
+                    <p className="mt-1.5 text-[10px] leading-4 text-fg-dim">
+                      别人打开 <span className="text-fg-muted">{accessAddress}</span> 时输入上面的口令
+                    </p>
+                  ) : (
+                    <p className="mt-1.5 text-[10px] leading-4 text-fg-dim">
+                      运行时监听地址就绪后，这里会显示别人要打开的地址。
+                    </p>
+                  )}
+                  {accessAddress && access?.password === '0000' && (
+                    <p className="text-[10px] leading-4 text-warn-soft">
+                      默认口令 0000，建议改掉
+                    </p>
+                  )}
+                </div>
+              )}
+              {accessError && (
+                <div className="px-3 pb-2 text-[10px] leading-4 text-danger">{accessError}</div>
+              )}
+            </div>
+          )}
           <div className="quick-pick-machine-foot flex items-center justify-between border-t border-line px-3 py-2 text-[11px] text-fg-muted">
             <span>通过会话服务中继运行；无需配置地址</span>
             <button

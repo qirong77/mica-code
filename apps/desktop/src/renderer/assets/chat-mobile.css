@@ -130,15 +130,8 @@
 }
 
 .main-chat.is-mobile .chat-start .chat-composer-dock { display: flex; flex-direction: column; }
-.main-chat.is-mobile .chat-start-suggestions { order: -1; }
-.main-chat.is-mobile .chat-start-actions [role='group'] {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding-block: 0 12px;
-}
-.main-chat.is-mobile .chat-start-action.arco-btn { height: 44px; }
 @container chat-pane (max-height: 600px) {
-  .main-chat.is-mobile :is(.chat-start-actions, .chat-start-title img) { display: none; }
+  .main-chat.is-mobile .chat-start-title img { display: none; }
 }
 
 .main-chat.is-mobile .chat-conversation-layout > .chat-bottom-dock {

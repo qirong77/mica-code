@@ -87,7 +87,7 @@ Run `mica exec "..."` / `mica exec --json "..."` for one-shot automation, or `mi
   MICA_CLI_PATH="$HOME/.local/bin/mica-dev/mica" npm run dev
   ```
 
-- **Phone & remote access** — connect via **Connections** using the runtime address and access passcode (default `0000`; change it before exposing the runtime beyond localhost). See [Remote & mobile access](https://qirong77.github.io/mica-code/docs/remote-access/).
+- **Phone & remote access** — open the **Run on computer** picker above the composer, turn on **LAN access** in its footer and change the default passcode (`0000`), then open the address it shows from another device. Use your HTTPS proxy or tunnel entry instead when the devices are not on the same network. See [Remote & mobile access](https://qirong77.github.io/mica-code/docs/remote-access/).
 - **Automation & clients** — `mica exec`, `mica app-server`, JSONL events and the Codex protocol family; see [Automation & protocol](https://qirong77.github.io/mica-code/docs/headless/).
 
 ## Extensions

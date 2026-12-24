@@ -79,6 +79,7 @@ import { ChatLink, ChatPathContext, PathText, PathToken } from './PathToken'
 import { ConversationMenu, ConversationMenuRow, ConversationMenuSeparator } from './ConversationMenu'
 import { FloatingMenu } from './FloatingMenu'
 import { composerDropText, droppedFilePaths } from './composer-drop'
+import { useHoverOpen } from './hover-open'
 import { ChatFind } from './ChatFind'
 import { ChatPromptTimeline } from './ChatPromptTimeline'
 import {
@@ -293,7 +294,6 @@ import {
   splitQuoteSegments
 } from './quote-message'
 import ChatComposer from './ChatComposer'
-import { ChatStartActions } from './ChatStartActions'
 import { turnFiles } from '../../turn-files'
 import { TurnFiles } from './TurnFiles'
 import { composerReadonlyReason } from './composer-readonly'
@@ -1019,7 +1019,6 @@ function AskQuestion({ ask, visible = true, submitting, onSubmit, onCancel, onAc
       data-actions={actionRow || undefined}
       role="region"
       aria-label={ask.passive ? '需要你确认' : '等你做一个选择'}
-      data-no-chat-focus
     >
       <div className="chat-ask-head">
         {display.icon && (
@@ -2491,6 +2490,7 @@ function MessageFooter({
   kind = 'user',
   turnDurationMs,
   thinking,
+  files,
   onFork,
   forkDisabled = false
 }) {
@@ -2525,6 +2525,9 @@ function MessageFooter({
           <IconGitFork size={15} />
         </ArcoAction>
       ) : null}
+      {/* 文件回执：一枚图标紧挨着 Fork，点开才铺出这一轮写过的文件。
+          不写「3 files」那种字块——它会把脚注右端钉成一个独立控件。 */}
+      {files?.length ? <TurnFiles files={files} /> : null}
       {/* 这一轮的思考入口：跑完的轮次不再在回复流里挂一行「已思考」，而是和复制 / 耗时
           并排放在脚注里，点开才把原文铺回这条回复下面。 */}
       {thinking ? (
@@ -2621,7 +2624,7 @@ function UserMessageEditor({ text, busy, canSubmit, onChange, onCancel, onSubmit
     return () => cancelAnimationFrame(frame)
   }, [])
   return (
-    <div className="chat-message-edit" data-no-chat-focus>
+    <div className="chat-message-edit">
       <Input.TextArea
         ref={(instance) => {
           ref.current = instance?.dom ?? null
@@ -3634,9 +3637,6 @@ export function MessageRowView({
       <div className="chat-message-body">
         <Markdown text={message.text || ''} onOpenFile={onOpenFile} streaming={!message.done} />
       </div>
-      {message.done && message.recordedFiles?.length > 0 && !globalThis.window?.mica?.shareView && (
-        <TurnFiles files={message.recordedFiles} />
-      )}
       {/* 只有真的完成（done）才有「完成」时间：流式中的那条不能提前报一个不存在的时刻 */}
       {message.done && (
         <MessageFooter
@@ -3644,6 +3644,9 @@ export function MessageRowView({
           at={message.finishedAt}
           kind="assistant"
           turnDurationMs={message.turnDurationMs}
+          files={
+            !globalThis.window?.mica?.shareView ? message.recordedFiles : undefined
+          }
           onFork={
             onForkMessage && String(message.text || '').trim()
               ? () => onForkMessage(message)
@@ -4550,7 +4553,6 @@ export function ChatView({
   const recallingQueueRef = useRef(null)
   const historyCursorRef = useRef(-1)
   const stickToBottomRef = useRef(true)
-  const shellPointerRef = useRef(null)
   // 上一节点「最后一次滚动到哪」；切走时用它写进 scrollCache（那时旧节点已被隐藏，
   // 从 DOM 读 scrollTop 只会得到 0）。
   const scrollStateRef = useRef({ top: 0, stick: true })
@@ -5683,12 +5685,19 @@ export function ChatView({
       if (!item) return
       const element = composerRef.current
       const current = element?.value ?? inputRef.current ?? ''
-      const caret = element?.selectionStart ?? current.length
+      const preview = Boolean(completion?.preview)
+      // 悬停预览固定追加到草稿末尾：它不依赖光标前的 `/` 区间，草稿失焦后
+      // `selectionStart` 可能停在 0，不能拿它当插入点。
+      const caret = preview ? current.length : element?.selectionStart ?? current.length
+      // 悬停预览没有 `/` 可替换：候选是追加到草稿末尾的，前面留一个空格，别把链接
+      // 粘在用户最后一个词上。点击打开的补全仍按原区间替换，不加分隔。
+      const insertText = completionInsertText(item)
+      const spacer = preview && current && !/\s$/.test(current) ? ' ' : ''
       const { text: next, caret: nextCaret } = applyCompletion(
         current,
         caret,
-        completion?.start ?? caret,
-        completionInsertText(item)
+        preview ? current.length : completion?.start ?? caret,
+        spacer + insertText
       )
       applyComposerEdit(next, nextCaret)
       setCompletion(null)
@@ -5706,7 +5715,7 @@ export function ChatView({
    * 浮层已经由这枚按钮打开时再点一次收起，和 Esc 一样只收浮层、不删已经打进去的字。
    */
   const startCapabilityCompletion = useCallback(() => {
-    if (completion?.kind === 'skill' && completion.fromButton) {
+    if (completion?.kind === 'skill' && completion.fromButton && !completion.preview) {
       setCompletion(null)
       return
     }
@@ -5720,6 +5729,29 @@ export function ChatView({
     const trigger = activeCompletion(next, next.length)
     setCompletion(trigger ? { ...trigger, fromButton: true } : null)
   }, [applyComposerEdit, completion, inputRef])
+
+  /**
+   * 悬停预览：只把能力列表叫出来，**不往草稿里补 `/`**。鼠标扫过工具栏不该改用户写的东西。
+   * 列表项仍然走同一条插入逻辑，选中时按当前草稿末尾追加 skill 链接。
+   */
+  const previewCapabilityCompletion = useCallback(() => {
+    if (completion?.kind === 'skill' && completion.fromButton) return
+    const draft = composerRef.current?.value ?? inputRef.current ?? ''
+    setPicker(null)
+    setCompletion({ kind: 'skill', start: draft.length, query: '', fromButton: true, preview: true })
+  }, [completion, inputRef])
+
+  const closeCapabilityPreview = useCallback(() => {
+    setCompletion((current) => (current?.preview ? null : current))
+  }, [])
+
+  const capabilitiesHover = useHoverOpen({
+    enabled: !isMobile && !picker && !completion,
+    open: completion?.kind === 'skill' && completion.fromButton === true,
+    onOpen: previewCapabilityCompletion,
+    onClose: closeCapabilityPreview,
+    triggerRef: capabilitiesButtonRef
+  })
 
   // 相册/拍照选到的图片与粘贴一样：先落到 mica 的 images 目录，再把 [Image](...) 引用
   // 插进输入框（引用格式由 CLI 解析，见 host/chat-images.js）。
@@ -7179,14 +7211,6 @@ export function ChatView({
       scroll.removeEventListener('scroll', track)
     }
   }, [pendingAsk?.id, visible])
-
-  useEffect(() => {
-    if (!visible || !nodeId || !historyLoaded) return
-    // 查找条开着就别抢焦点：它自己要聚焦输入框，这里 40ms 后回填会让光标落在会话里
-    if (findOpen || isMobile) return
-    const timer = window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 40)
-    return () => clearTimeout(timer)
-  }, [findOpen, historyLoaded, isMobile, nodeId, visible])
 
   // 挂载时加载与 CLI 共享的输入历史（~/.mica/storage.json）；失败静默，
   // 历史为空时上下键导航保持原样（无操作）。
@@ -9075,57 +9099,6 @@ export function ChatView({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [visible, runChatActionShortcutRef])
 
-  const focusComposerFromShell = useCallback((event) => {
-    if (event.button != null && event.button !== 0) return
-    const target = event.target
-    if (!(target instanceof Element)) return
-    if (
-      target.closest(
-        // 模型浮层挂在 `.chat-composer` 上（不再在 `[data-no-chat-focus]` 的触发器里面），
-        // 点它的边框和留白也不该把焦点抢回输入框。
-        'button, a, input, textarea, select, [contenteditable="true"], [role="button"], [role="listbox"], [role="option"], .chat-completion-palette, .chat-popover, .composer-model-menu, [data-no-chat-focus]'
-      )
-    ) {
-      shellPointerRef.current = null
-      return
-    }
-
-    if (event.type === 'pointerdown') {
-      shellPointerRef.current = {
-        x: event.clientX,
-        y: event.clientY,
-        moved: false,
-        inTranscript: Boolean(target.closest('.chat-scroll, .chat-transcript, .chat-turn-log'))
-      }
-      if (shellPointerRef.current.inTranscript) return
-      composerRef.current?.focus({ preventScroll: true })
-      return
-    }
-
-    const pointer = shellPointerRef.current
-    shellPointerRef.current = null
-    if (pointer?.inTranscript) {
-      requestAnimationFrame(() => {
-        const selection = window.getSelection?.()
-        if (pointer.moved || (selection && !selection.isCollapsed)) return
-        composerRef.current?.focus({ preventScroll: true })
-      })
-      return
-    }
-
-    const selection = window.getSelection?.()
-    if (selection && !selection.isCollapsed) return
-    composerRef.current?.focus({ preventScroll: true })
-  }, [])
-
-  const trackShellPointerMove = useCallback((event) => {
-    const pointer = shellPointerRef.current
-    if (!pointer) return
-    if (Math.abs(event.clientX - pointer.x) > 3 || Math.abs(event.clientY - pointer.y) > 3) {
-      pointer.moved = true
-    }
-  }, [])
-
   const lastRunNotice = statusLineLastRun(activity.lastRun)
   const statusLine = (
     <div className="chat-status-line">
@@ -9439,9 +9412,6 @@ export function ChatView({
         // 性能探针（`perf-probe.js`）按它把采样归到具体会话：嵌在 DOM 里比让探针去问
         // 状态更省事，也不需要在页面里维护第二份「当前会话」。
         data-perf-session={visible && node?.sessionId ? node.sessionId : undefined}
-        onPointerDownCapture={isMobile ? undefined : focusComposerFromShell}
-        onPointerMoveCapture={isMobile ? undefined : trackShellPointerMove}
-        onMouseUp={isMobile ? undefined : focusComposerFromShell}
         onContextMenu={openChatContextMenu}
         {...longPressHandlers(openChatContextMenu)}
       >
@@ -9539,7 +9509,7 @@ export function ChatView({
                 />
               )}
             {visible && showLatest && !showEmpty && (
-              <div className="chat-latest" data-no-chat-focus>
+              <div className="chat-latest">
                 <ArcoAction
                   className="chat-latest-action"
                   aria-label="回到最新"
@@ -9555,7 +9525,7 @@ export function ChatView({
           </div>
 
           {findOpen && loadedHistoryPage?.nextBefore && (
-            <div className="chat-find no-drag" role="status" data-no-chat-focus>
+            <div className="chat-find no-drag" role="status">
               <span>{historyPageError || '正在加载完整会话以供查找…'}</span>
               {historyPageError && (
                 <Button disabled={loadingEarlier} onClick={() => void loadEarlierHistory(true)}>
@@ -9677,6 +9647,7 @@ export function ChatView({
                     外部点击判定放行这枚按钮：它自己负责开合，被先关掉再打开就等于关不上。 */}
                 <ArcoAction
                   ref={capabilitiesButtonRef}
+                  {...capabilitiesHover.hoverProps}
                   type="button"
                   data-popover-trigger="completion"
                   iconOnly={isMobile}
@@ -9684,7 +9655,10 @@ export function ChatView({
                   aria-label="扩展能力"
                   title="扩展能力（/）"
                   aria-expanded={completion?.kind === 'skill'}
-                  onClick={startCapabilityCompletion}
+                  onClick={() => {
+                    capabilitiesHover.pin()
+                    startCapabilityCompletion()
+                  }}
                 >
                   <IconPuzzle size={isMobile ? 18 : 15} />
                   {!isMobile && <span>扩展能力</span>}
@@ -10332,11 +10306,6 @@ export function ChatView({
                   </div>
                 </div>
               </div>
-              {showEmpty && !readonlyReason && !shareView && (
-                <div className="chat-start-suggestions">
-                  <ChatStartActions empty={!input.trim() && !imagePastePending} onDraft={insertComposerText} />
-                </div>
-              )}
               {imagePreview && (
                 <ImagePreviewModal
                   source={imagePreview.source}

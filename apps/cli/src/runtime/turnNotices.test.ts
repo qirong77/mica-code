@@ -158,19 +158,21 @@ describe('TurnNoticeLog', () => {
 
   it('drops old process receipts and keeps the records that describe what happened', () => {
     const log = new TurnNoticeLog(() => [{ role: 'user', content: 'one' }]);
+    log.append({ role: 'notice', content: '摘要生成中', variant: 'digest', status: 'running', command: 'digest:0' });
     log.append({ role: 'notice', content: '重试成功', variant: 'success', command: '/retry' });
     log.append({ role: 'notice', content: '摘要未生成', variant: 'digest', status: 'warning', command: 'digest:1' });
     log.append({ role: 'notice', content: '摘要', variant: 'digest', status: 'info', command: 'digest:2' });
     log.append({ role: 'notice', content: 'commit 完成', variant: 'commit', status: 'success', command: '/commit' });
     log.append({ role: 'notice', content: '请求失败', variant: 'error', command: '/error' });
 
-    expect(log.dropProcessReceipts()).toBe(2);
+    // 重试结果与两张已生成的摘要都撤掉；生成中的摘要还没结果，留着收尾。
+    expect(log.dropProcessReceipts()).toBe(3);
     expect(
       log
         .compose()
         .filter((message) => message.role === 'notice')
         .map((message) => message.content),
-    ).toEqual(['摘要', 'commit 完成', '请求失败']);
+    ).toEqual(['摘要生成中', 'commit 完成', '请求失败']);
     expect(log.dropProcessReceipts()).toBe(0);
   });
 

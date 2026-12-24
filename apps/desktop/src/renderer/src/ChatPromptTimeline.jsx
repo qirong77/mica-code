@@ -147,7 +147,7 @@ export const ChatPromptTimeline = memo(function ChatPromptTimeline({
   }
 
   return (
-    <nav ref={root} className="chat-prompt-rail" aria-label="本次对话的提问" data-no-chat-focus
+    <nav ref={root} className="chat-prompt-rail" aria-label="本次对话的提问"
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) close() }}>
       <div className="chat-prompt-gutter" onContextMenu={(event) => {
         event.preventDefault()

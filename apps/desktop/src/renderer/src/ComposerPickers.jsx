@@ -378,7 +378,7 @@ export function ComposerModelPicker({
   const label = [modelLabel, effortLabel].filter(Boolean).join(' · ')
   const compactLabel = [modelShortName(modelLabel), effortLabel].filter(Boolean).join(' · ')
   return (
-    <div className="composer-picker composer-model-picker" data-no-chat-focus>
+    <div className="composer-picker composer-model-picker">
       <ArcoAction
         ref={triggerRef}
         type="button"
@@ -415,7 +415,6 @@ export function ComposerModelPicker({
             ref={panelRef}
             className="composer-model-panel mica-picker-surface"
             data-mobile={isMobile || undefined}
-            data-no-chat-focus
             role="dialog"
             aria-label="选择模型与推理强度"
             style={isMobile ? undefined : {
@@ -539,7 +538,7 @@ export function ComposerRolePicker({ catalog, value, open, disabled, locked = fa
   const options = catalog?.options ?? []
   const label = value === 'default' ? '默认角色' : value
   return (
-    <div className={`composer-picker composer-role-picker${onClear ? ' composer-tag-wrap' : ''}`} data-no-chat-focus
+    <div className={`composer-picker composer-role-picker${onClear ? ' composer-tag-wrap' : ''}`}
       title={locked ? `角色已确定为「${label}」，本会话内不能更改` : undefined}
       onPointerEnter={(event) => {
         if (event.pointerType !== 'touch') hovering.current = true

@@ -29,12 +29,12 @@ export function createUrlWindows({
   schedule,
   cancel
 } = {}) {
-  /** origin → 那扇窗；窗口真正销毁时自己从表里消失。 */
+  /** 窗口键 → 那扇窗；窗口真正销毁时自己从表里消失。 */
   const windows = new Map()
 
   function open(target) {
     const url = httpUrl(target)
-    const key = new URL(url).origin
+    const key = windowKey(url)
     const existing = windows.get(key)
     if (existing && !existing.win.isDestroyed()) {
       reuse(existing, url)
@@ -50,7 +50,9 @@ export function createUrlWindows({
       minHeight: MIN_SIZE.height,
       show: false,
       autoHideMenuBar: true,
-      title: 'Mica Code',
+      // 机器窗口从第一帧起就带机器名：页面标题要等 bundle 跑起来才写，原生标题栏
+      // 在加载期间先显示「Mica Code」会让人以为开的是本机窗口。
+      title: windowTitle(url),
       backgroundColor: typeof backgroundColor === 'function' ? backgroundColor() : backgroundColor,
       // 不设置 titleBarStyle / preload，保持普通原生窗口和普通网页上下文。
       webPreferences: {
@@ -158,6 +160,16 @@ function httpUrl(value) {
   return url.href
 }
 
+/** 机器窗口的标题：只认打开时带上的显示名，不参与任何判定。 */
+function windowTitle(url) {
+  try {
+    const name = new URL(url).searchParams.get('remoteMachineName')?.trim()
+    return name ? `${name} — Mica Code` : 'Mica Code'
+  } catch {
+    return 'Mica Code'
+  }
+}
+
 /**
  * 窗口现在装的还是不是这个站点。
  *
@@ -170,4 +182,16 @@ function sameSite(current, target) {
   } catch {
     return false
   }
+}
+
+/**
+ * 一台电脑一扇窗：机器窗口（`?remoteMachine=…`）的键带上机器 id，普通地址仍按 origin 认。
+ *
+ * 「运行电脑」打开的窗口都落在同一个 origin 上（本机运行时只是把请求中继到那台），
+ * 只按 origin 复用会让第二台电脑把第一台的窗口导航走，用户看到的是同一扇窗换了内容。
+ */
+function windowKey(url) {
+  const parsed = new URL(url)
+  const machineId = parsed.searchParams.get('remoteMachine')?.trim()
+  return machineId ? `${parsed.origin}|remote:${machineId}` : parsed.origin
 }

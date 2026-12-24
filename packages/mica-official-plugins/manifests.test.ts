@@ -30,13 +30,8 @@ describe('official plugin manifests', () => {
     ]);
   });
 
-  it('keeps Connections as a LAN address book and removes it from composer controls', () => {
-    const plugin = officialPluginManifests.find(({ id }) => id === 'connections');
-    expect(plugin).toMatchObject({
-      desktopComposer: false,
-      desktopEntry: { label: 'Connections' },
-      desktopClientData: true,
-    });
+  it('no longer ships the Connections address book', () => {
+    expect(officialPluginIds.has('connections')).toBe(false);
   });
 
   it('declares a version, description and entry for every plugin', () => {

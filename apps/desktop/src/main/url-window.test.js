@@ -160,6 +160,24 @@ test('a different site gets its own window', () => {
   assert.equal(controller.size, 2)
 })
 
+test('keeps one window per remote computer instead of reusing the same origin', () => {
+  const { controller, created } = fixture()
+  const base = 'http://127.0.0.1:8787/'
+  const first = controller.open(`${base}?remoteMachine=machine-a&remoteMachineName=Studio`)
+  const second = controller.open(`${base}?remoteMachine=machine-b&remoteMachineName=Travel`)
+
+  assert.equal(created.length, 2)
+  assert.notEqual(first, second)
+  assert.equal(first.options.title, 'Studio — Mica Code')
+  assert.equal(second.options.title, 'Travel — Mica Code')
+
+  // 同一台电脑再点一次仍回到那一扇窗，并带回它自己的入口。
+  second.close()
+  const again = controller.open(`${base}?remoteMachine=machine-a&remoteMachineName=Studio`)
+  assert.equal(again, first)
+  assert.equal(first.visible, true)
+})
+
 test('navigates back to the entry when the window left the site', () => {
   const { controller } = fixture()
   const win = controller.open('https://example.com/')

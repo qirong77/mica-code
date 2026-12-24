@@ -8,9 +8,9 @@ import { cwdLabel } from './session-filter'
 export const NEW_MACHINE_OPTION = '__new_machine__'
 
 /**
- * Close the filter before leaving for Connections. Keeping this transition in
- * one helper makes the callback order explicit: the temporary popover must not
- * remain behind the full-page config surface.
+ * Close the filter before leaving for the mica-server settings. Keeping this
+ * transition in one helper makes the callback order explicit: the temporary
+ * popover must not remain behind the full-page config surface.
  */
 export function chooseMachineOption(value, { close, onNewMachine, onMachineChange } = {}) {
   if (value === NEW_MACHINE_OPTION) {
@@ -25,8 +25,8 @@ export function chooseMachineOption(value, { close, onNewMachine, onMachineChang
 /**
  * 侧栏筛选浮层。
  *
- * 它沿用 Connections 卡片的浮层位置和表面：贴着侧栏右边界、与触发按钮顶部对齐，
- * 用一块不透明卡片承接控件。控件本身纵向铺开，不再为了塞进一行而压缩字号和间距。
+ * 它贴着侧栏右边界、与触发按钮顶部对齐，用一块不透明卡片承接控件。控件本身纵向铺开，
+ * 不再为了塞进一行而压缩字号和间距。
  */
 export function SessionFilterPopover({
   machines = [],
@@ -125,7 +125,7 @@ export function SessionFilterPopover({
                     ? `${machine.name || '本机'}（本机）`
                     : machine.name || `${machine.id.slice(0, 8)}…`
               })),
-              { value: NEW_MACHINE_OPTION, label: '＋ 新建机器…' }
+              { value: NEW_MACHINE_OPTION, label: '＋ 登记新电脑…' }
             ]}
             className="session-filter-select session-filter-machine-select"
             getPopupContainer={popupContainer}

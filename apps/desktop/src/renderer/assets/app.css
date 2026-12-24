@@ -790,6 +790,80 @@ body.is-resizing-sidebar {
 .workspace-grid[data-sidebar-collapsed] { grid-template-columns: 0px minmax(0, 1fr); }
 .workspace-grid > aside { justify-self: end; width: var(--mica-sidebar-width); }
 .workspace-grid > main > header { transition-duration: var(--motion-panel); }
+
+/*
+ * 「运行电脑」打开的窗口：同一个 origin、同一套页面，只靠地址里的 `remoteMachine` 区分。
+ * 机器自己的色相铺在顶栏最上沿与标题徽标上，窗口标题也带机器名——多开两台电脑时，
+ * 一眼看得出这扇窗在操作谁。色相只做标识，不参与任何权限或会话归属判定。
+ */
+[data-remote-machine] :is(.chat-topbar, .app-sidebar > .drag-region) {
+  background:
+    linear-gradient(
+      90deg,
+      color-mix(in oklab, var(--color-panel) 88%, oklch(0.72 0.12 var(--remote-machine-hue))) 0%,
+      var(--color-panel) 58%
+    );
+  box-shadow: inset 0 2px 0
+    color-mix(in oklab, oklch(0.68 0.15 var(--remote-machine-hue)) 62%, transparent);
+}
+[data-remote-machine] .app-sidebar {
+  border-right-color: color-mix(
+    in oklab,
+    var(--color-line) 74%,
+    oklch(0.68 0.12 var(--remote-machine-hue))
+  );
+}
+[data-remote-machine] > main {
+  background: color-mix(
+    in oklab,
+    var(--color-canvas) 97%,
+    oklch(0.72 0.1 var(--remote-machine-hue))
+  );
+}
+.remote-machine-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px 0 6px;
+  border: 1px solid
+    color-mix(in oklab, oklch(0.68 0.14 var(--remote-machine-hue)) 28%, transparent);
+  border-radius: 999px;
+  background: color-mix(
+    in oklab,
+    oklch(0.68 0.14 var(--remote-machine-hue)) 14%,
+    transparent
+  );
+  color: var(--color-fg-strong);
+  font-size: 11px;
+  font-weight: 500;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.remote-machine-chip-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: oklch(0.66 0.17 var(--remote-machine-hue));
+  box-shadow: 0 0 0 2px
+    color-mix(in oklab, oklch(0.68 0.14 var(--remote-machine-hue)) 20%, transparent);
+}
+.remote-machine-chip > span:last-child {
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 运行电脑弹窗底部的局域网开关：只借配置页的 Switch 本体，别把整块内嵌容器的排版带进来。 */
+.quick-pick-access-switch {
+  display: inline-flex;
+  width: auto;
+  flex: none;
+  align-items: center;
+}
+
 .workspace-sidebar-toggle.arco-btn:not(.mica-arco-row) {
   transition: translate var(--motion-panel) var(--ease-soft), background-color var(--motion-fast);
 }
@@ -5172,6 +5246,12 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   overflow: hidden;
 }
 
+/* 运行电脑是一列短清单，不需要补全面板那么宽；底部的局域网口令也不必拉成一整行。
+   手机上的 `[data-mobile]` 规则更具体，仍按底部面板占满可用宽度。 */
+.quick-pick-dialog.quick-pick-machine-dialog {
+  width: min(380px, calc(100vw - 32px));
+}
+
 .quick-pick-panel {
   border: 1px solid var(--color-line);
   background: var(--color-panel);
@@ -7089,13 +7169,47 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   animation: motion-fade-in var(--motion-base) var(--ease-soft) backwards;
 }
 
+/* 插件整页：和设置页同一层，但它是"另一个应用"，多抬 5px 让层级变化读得出来。 */
+.plugin-page-enter {
+  animation: motion-rise-in var(--motion-slow) var(--ease-soft) backwards;
+}
+
+/* 对话区里打开的文件：从右侧推入一小段。它不是整窗盖层，只是占住阅读区，
+   所以位移限制在 12px 内，避免看起来像换了整页。 */
+@keyframes motion-pane-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.document-pane-enter {
+  animation: motion-pane-in var(--motion-slow) var(--ease-soft) backwards;
+}
+
+/* 图片查看器：遮罩先淡入，图片再从中弹一下。遮罩本身就是纯黑，不做位移。 */
+.chat-image-preview-overlay {
+  animation: motion-fade-in var(--motion-base) var(--ease-soft) backwards;
+}
+
+.chat-image-preview {
+  animation: motion-pop-in var(--motion-slow) var(--ease-soft) backwards;
+  transform-origin: center;
+}
+
 /* 浮层：输入框上方的模型选择面板、补全面板、快捷菜单、quick pick。
    `transform-origin` 跟着各自的锚点走，统一成 center 会让它们像"从中间弹出来"。 */
 .chat-popover,
 .composer-model-panel:not([data-mobile]),
 .floating-menu,
 .quick-pick-dialog,
-.quick-pick-panel {
+.quick-pick-panel,
+[data-session-quick-open] > [role='dialog'] {
   animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
 }
 
@@ -7128,7 +7242,8 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 }
 
 .quick-pick-dialog,
-.quick-pick-panel {
+.quick-pick-panel,
+[data-session-quick-open] > [role='dialog'] {
   transform-origin: top center;
 }
 
@@ -7137,9 +7252,69 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   transform-origin: bottom left;
 }
 
-/* 底部终端面板：xterm 在显示时会重算行列，所以只淡入，不做位移 */
-.terminal-panel:not(.hidden) {
-  animation: motion-fade-in var(--motion-fast) var(--ease-soft) backwards;
+/* 终端面板（对话页底部抽屉、编辑器底部抽屉）：外层高度在 0 与设定高度之间过渡，
+   内层保持展开后的固定高度。xterm 的 ResizeObserver 因此看不到尺寸变化——抽屉
+   推拉时只是被裁切，不会一边展开一边重算行列，也不会闪。关闭后先等高度收完再
+   把 visibility 切掉，键盘与读屏也同步退出（`inert` 在 JSX 上）。 */
+.terminal-panel {
+  height: 0;
+  visibility: hidden;
+  transition:
+    height var(--motion-panel) var(--ease-exit),
+    visibility var(--motion-panel) step-end;
+}
+
+.terminal-panel.is-open {
+  height: var(--terminal-height);
+  visibility: visible;
+  transition: height var(--motion-panel) var(--ease-emphasized);
+}
+
+/* 第一次打开时元素才挂载，普通 transition 没有"上一帧"可插值；用起始样式把
+   初始高度补成 0，让首次展开和后续开关走同一条动画。 */
+@starting-style {
+  .terminal-panel.is-open {
+    height: 0;
+  }
+}
+
+/* 拖手柄时高度必须跟手：过渡会让人拖到哪、面板还在半路。 */
+body.is-resizing-terminal .terminal-panel {
+  transition: none;
+}
+
+/* 输入框「更多」菜单直接挂在输入区里（不走 FloatingMenu 的壳），单独补入场。 */
+.main-chat .chat-composer-more-menu.mica-picker-surface {
+  animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
+  transform-origin: bottom left;
+}
+
+/* 提问卡与排队项：都是一次挂载、等用户处理的块。淡入 + 抬起 5px，别让它们凭空压上来。 */
+.main-chat .chat-ask-card,
+.main-chat .chat-queue-dock-item {
+  animation: motion-rise-in var(--motion-base) var(--ease-soft) backwards;
+}
+
+/* 新会话的欢迎标题：只随空会话一起挂载，不会在每一轮回答里重播。 */
+.main-chat .chat-start-title {
+  animation: motion-rise-in var(--motion-slow) var(--ease-soft) backwards;
+}
+
+/* 右键菜单：锚在指针上，从左上角展开。会话树与对话区的菜单共用这份皮肤。 */
+.conversation-menu-surface {
+  animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
+  transform-origin: top left;
+}
+
+/* 自绘的模态层（选择文件夹、Git 比较分支、手机端侧栏遮罩）。 */
+.picker-backdrop,
+.mobile-drawer-backdrop {
+  animation: motion-fade-in var(--motion-base) var(--ease-soft) backwards;
+}
+
+.picker-dialog-enter {
+  animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
+  transform-origin: top center;
 }
 
 /* 回合日志停靠区：每轮开始时挂上、轮次结束再收走，淡入比"突然顶出来一条"安静 */

@@ -11,7 +11,7 @@
 
 [Browser Control](browser-control/README.md) 给模型一条 `browser-control` skill 和它背后的 `browser_control` 工具，驱动 Mica 桌面端里的真实受控浏览器；[Terminal Control](terminal-control/README.md) 同样是一条 `terminal-control` skill + `terminal_control` 工具，用于交互式终端、TUI 与 REPL。两者都是「先读 skill、工具随后出现」的按需形态（见「工具跟着 skill 打开」），不把整份工具定义挂在每一轮请求里，也在 skill 里写清「网页 / 交互式终端优先走它」。两者不在配置页占独立侧栏页，服务地址与会话归属由桌面运行时注入。Browser Control 还自带一个 Chrome 扩展同步登录态：cookie 与本机 `127.0.0.1:19387` 服务双向增量对账，站点 `localStorage` / `sessionStorage` 按来源单向搬进 Mica；不需要口令，也不读取 Chrome 数据库。安装说明与边界见 [cookie-sync/README.md](browser-control/cookie-sync/README.md)。
 
-**[mica-server](mica-server/README.md)** 有 `serverUrl` 与 `machineName` 两项设置，不配置或发送 token。填写服务地址和本机名称后会自动登记设备并确认名称可用。输入框的「运行电脑」从这份账号级机器清单读取，不使用 Connections 的本地地址簿；运行中的 Mica 通过 Session Service 反向领取请求，因此不需要运行地址或局域网直连。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不复制、合并或同步会话快照；图片与上传附件只保存在执行电脑，服务端只存对话和引用占位。
+**[mica-server](mica-server/README.md)** 有 `serverUrl` 与 `machineName` 两项设置，不配置或发送 token。填写服务地址和本机名称后会自动登记设备并确认名称可用。输入框的「运行电脑」从这份账号级机器清单读取；运行中的 Mica 通过 Session Service 反向领取请求，因此不需要运行地址或局域网直连。设备通过 `POST /v1/machines/register` 登记，名称由服务端保证唯一，重名时换个名称再试。设备登记不是认证，只适用于可信网络；不要把无鉴权服务暴露到公网。插件不复制、合并或同步会话快照；图片与上传附件只保存在执行电脑，服务端只存对话和引用占位。
 
 没有服务器配置时，宿主使用 `$MICA_HOME/session.sqlite3`；配置非空地址后，会话、用量和插件会话状态由 Session Service 的 SQLite 承载。启动装载配置时服务不可用会改选本地 SQLite 并警告云端会话不可见，插件配置保留供下次启动重试；运行中的会话不会中途切换后端。
 
@@ -49,7 +49,7 @@ plugins/<id>/
 | `version`          | 是   | `1.0.0` 形式                                                                                                                                                                                                                                                                               |
 | `documentationUrl` | 否   | HTTPS 配置文档地址。插件详情页将它显示为可直接打开的链接。                                                                                                                                                                                                                                 |
 | `description`      | 否   | 配置页与详情里显示的一句话说明                                                                                                                                                                                                                                                             |
-| `icon`             | 否   | 插件图标名（kebab-case）：`mascot-<插件 id>` 取 `packages/mica-config-ui/web/icon-assets/` 的小云整彩 SVG（无底色贴纸，矢量描边；带底板的原稿是 `mascot-tile-<插件 id>`（暗色主题备选），彩稿默认形态由 `pluginIconAssets.ts` 的 `PLUGIN_ICON_TILE_DEFAULT` 切换，16px 及以下默认用单色线稿，输入框「+」菜单中的插件入口使用彩稿；`scheduled-tasks` / `connections` 等个别插件仍用 lucide 线性图标），或 `web/pluginIcons.tsx` 里 lucide 线性图标表的键；缺省用默认方块图标                                                                                                                                                                                         |
+| `icon`             | 否   | 插件图标名（kebab-case）：`mascot-<插件 id>` 取 `packages/mica-config-ui/web/icon-assets/` 的小云整彩 SVG（无底色贴纸，矢量描边；带底板的原稿是 `mascot-tile-<插件 id>`（暗色主题备选），彩稿默认形态由 `pluginIconAssets.ts` 的 `PLUGIN_ICON_TILE_DEFAULT` 切换，16px 及以下默认用单色线稿，输入框「+」菜单中的插件入口使用彩稿；`scheduled-tasks` 等个别插件仍用 lucide 线性图标），或 `web/pluginIcons.tsx` 里 lucide 线性图标表的键；缺省用默认方块图标                                                                                                                                                                                         |
 | `author`           | 否   | 作者                                                                                                                                                                                                                                                                                       |
 | `main`             | 否   | 入口文件，默认 `index.js`；必须在插件目录内                                                                                                                                                                                                                                                |
 | `mcp`              | 否   | `true` 声明随包 `mcp.ts` 独立模块，挂到应用现有端口 `/plugin/<id>/mcp`，默认关闭；见「独立 MCP」                                                                                                                                                                                           |
@@ -751,7 +751,7 @@ Option + 空格唤起，搜索插件设置中配置的多个目录；每条结�
 再把卡片写成插件目录里的 `desktop.jsx`：
 
 ```json
-"desktop": { "entry": { "label": "Connections" } }
+"desktop": { "entry": { "label": "My Card" } }
 ```
 
 ```jsx
@@ -779,7 +779,8 @@ export function summary(api) { return api.currentHost() } // 可选：入口行�
 - 客户端能力：`currentTarget()` 返回完整页面入口，`currentHost()` 返回 origin，`client` 在普通浏览器为 null；
   原生桌面提供 `client.context()` → `{ localHost }`、`client.probe(address)`、`client.open(url)`
   （切到那台运行时的窗口：已开着的直接换显示、页面不重载，没开过的才新开）、
-  `client.openWindow(url)`（普通独立窗口，加载 HTTP(S) URL；同一 origin 复用一扇，关闭只是隐藏、4 小时不用才销毁，不注入客户端桥）、
+  `client.openWindow(url)`（普通独立窗口，加载 HTTP(S) URL；普通地址同一 origin 复用一扇，
+  `remoteMachine` 窗口一台电脑一扇，关闭只是隐藏、4 小时不用才销毁，不注入客户端桥）、
   `client.local()`（切回本机窗口），
   以及 `client.readData/writeData`（本机同一份插件数据，
   读取版本及写入 `expectedVersion` 与下述数据 API 相同）。数据访问要求本机随包清单声明
@@ -787,7 +788,7 @@ export function summary(api) { return api.currentHost() } // 可选：入口行�
   能力由外壳的隔离 preload 提供固定的 `window.micaClient` 方法，不暴露通用 IPC；主进程逐次核对
   已登记窗口与顶层 frame 的身份及入口来源，不受当前页面所在机器影响。以桥是否存在检测能力，
   不凭 Electron UA 猜测；旧 `mica-client:` fetch 协议不再支持。
-  Connections 在有桥的主应用窗口使用这份本机清单；普通 URL 窗口没有桥，使用页面所在运行时的清单。`access` 继续控制当前运行时。
+  运行电脑窗口没有客户端桥，数据与 `access` 都跟随页面所在的运行时。
 - 插件数据：`currentHost()`（页面所在运行时的 origin）、`probe(address)`
   （探活一个地址，页面跨源读不到结果，由运行时代查）、`readData()` / `writeData(value, options?)`
   （插件自己的 `$MICA_HOME/plugin-data/<id>/data.json`，宿主不解析结构）、`open(url)`
@@ -903,7 +904,8 @@ export function Composer({ api, isMobile, appendText, onOpenSettings }) { … }
 - 控件只在**启用期间**存在：停用插件后按钮立刻消失，不需要它的 `dispose` 去补界面。
 - 控件要开「悬停就展开」的选择面板时，用宿主给的 `QuickPickDialog` + `useHoverOpen`：
   `useHoverOpen({ enabled, open, onOpen, onClose, triggerRef })` 返回 `hoverProps`（贴到触发按钮上）
-  与 `byHover`（悬停打开时关掉面板输入的 `autoFocus`，别把焦点从草稿里抢走）。延迟与收起规则只在
+  与 `byHover`（悬停打开时关掉面板输入的 `autoFocus`，别把焦点从草稿里抢走）；点击打开时调
+  `pin()`，把面板转成用户持有的状态，鼠标移开也不再收起。延迟与收起规则只在
   `renderer/src/hover-open.js` 一处实现，插件不另写定时器。
 
 ## 对话右侧面板

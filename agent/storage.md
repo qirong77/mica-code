@@ -78,7 +78,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 
 - 桌面 Projects 的分组、归属和顺序是界面元数据，分组删除不删除会话；它们不表示会话的 `cwd` 或执行机器。
 - 子代理任务只读写 `subagent-tasks/<sessionId>/<taskId>.json`，独立记录避免跨进程覆盖；旧 `<sessionId>.json` 数组不再读取或探测。
-- Schedule 只存 `version: 1` 的扁平 `tasks`；读取、页面写入和导入都不保留旧 `plans/stages` 形态。Connections 只存 `{ version: 1, peers }`，不读也不写旧地址数组。
+- Schedule 只存 `version: 1` 的扁平 `tasks`；读取、页面写入和导入都不保留旧 `plans/stages` 形态。
 - 插件嵌入对话使用运行时界面状态的新键 `pluginUi.conversation.<plugin>.<scope>`（version 1）：仅存当前选择与会话/node 指针、标题和时间，不存第二份正文。草稿沿用已有 `drafts`。按稳定业务 scope 分键，互不覆盖；旧笔记会话没有关联信息，不猜测迁移归属，普通会话历史保持不变。
 
 完整的表、对象、压缩和服务 API 边界见 [会话存储架构](../docs/cloud-session-architecture.md)。

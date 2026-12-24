@@ -24,7 +24,7 @@ describe('chat composer icon actions', () => {
     expect(stop).toContain('onClick={stop}')
     expect(stop).toContain('{stopping ? (')
     expect(stop).toContain('<IconLoader2 size={13} className="animate-spin" />')
-    expect(stop).toContain('<IconSquareFilled size={12} />')
+    expect(stop).toContain('<IconSquareFilled size={10} />')
   })
 
   it('renders the queue action as the same send button as the idle submit', () => {

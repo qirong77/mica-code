@@ -529,7 +529,6 @@ function SubmenuSurface({ anchor, onMouseEnter, onMouseLeave, children }) {
       role="menu"
       className={`${conversationMenuSurface} z-[10001] min-w-[190px]`}
       style={{ left: pos.x, top: pos.y }}
-      data-no-chat-focus
       onPointerDown={(event) => event.stopPropagation()}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
@@ -1461,7 +1460,9 @@ function SessionTreeContent({
     if (!tokens.length) return { items: [], overflow: 0 }
     return rankSearchItems([
       ...buildSessionSearchResults({
-        sessions,
+        // 搜索沿用列表上的机器筛选：选了「只看某台电脑」之后，搜索不该把别的机器
+        // 的会话又拉回来。时间档通过 `sinceMs` 走同一条判定。
+        sessions: visibleSessions,
         tokens,
         sinceMs: searchSinceMs,
         contentMatches,
@@ -1480,8 +1481,8 @@ function SessionTreeContent({
     resultLabelOf,
     scopeId,
     searchSinceMs,
-    sessions,
-    tokens
+    tokens,
+    visibleSessions
   ])
   const searchItems = searchResults.items
   // 计数放在搜索框那一行：结果多的时候列表底部一行早就滚出屏幕了，那里说什么都看不见。
@@ -1490,6 +1491,9 @@ function SessionTreeContent({
     ? '正在搜索会话内容…'
     : [
         `找到 ${searchItems.length} 个会话`,
+        sessionFilterMode(filterMode).hours
+          ? `仅搜索最近 ${sessionFilterMode(filterMode).label}内更新过的会话`
+          : '',
         searchResults.overflow > 0 ? `只显示前 ${SESSION_SEARCH_RESULT_LIMIT} 条` : '',
         contentTruncated ? '内容搜索只覆盖了最近的会话' : ''
       ]
@@ -2672,7 +2676,7 @@ function SessionTreeContent({
                   <IconX size={14} />
                 </ArcoAction>
               )}
-              {/* 与 Connections 一样贴在侧栏右边展开，卡片自己承接表面与滚动。 */}
+              {/* 贴着侧栏右边展开，卡片自己承接表面与滚动。 */}
               <SessionFilterPopover
                 machines={machines}
                 localMachineId={localMachineId}
@@ -2735,29 +2739,23 @@ function SessionTreeContent({
               </div>
             )}
             {searching && (
-              <div
-                role="group"
-                aria-label="搜索匹配范围"
-                className="mt-1 flex items-center gap-1 text-[11px]"
-              >
-                <span className="shrink-0 text-fg-dim">范围</span>
-                {SESSION_SEARCH_SCOPES.map((scope) => (
-                  <button
-                    key={scope.id}
-                    type="button"
-                    aria-pressed={scopeId === scope.id}
-                    title={scope.hint}
-                    className={`rounded px-1.5 py-0.5 transition-colors ${
-                      scopeId === scope.id
-                        ? 'bg-overlay-strong text-fg-strong'
-                        : 'text-fg-muted hover:bg-overlay hover:text-fg-soft'
-                    }`}
-                    onClick={() => updateTreeState({ searchScope: scope.id })}
-                  >
-                    {scope.label}
-                  </button>
-                ))}
-                <span className="ml-auto shrink-0 pl-1 text-fg-dim" title={searchCountTitle}>
+              <div role="group" aria-label="搜索匹配范围" className="session-search-scope">
+                <div className="session-search-scope-track">
+                  <span className="session-search-scope-label">范围</span>
+                  {SESSION_SEARCH_SCOPES.map((scope) => (
+                    <button
+                      key={scope.id}
+                      type="button"
+                      aria-pressed={scopeId === scope.id}
+                      title={scope.hint}
+                      className="session-search-scope-option"
+                      onClick={() => updateTreeState({ searchScope: scope.id })}
+                    >
+                      {scope.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="session-search-scope-count" title={searchCountTitle}>
                   {searchCountLabel}
                 </span>
               </div>

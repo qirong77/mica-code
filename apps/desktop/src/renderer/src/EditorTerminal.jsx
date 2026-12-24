@@ -278,9 +278,16 @@ export const EditorTerminal = forwardRef(function EditorTerminal({ cwd, hidden =
   return (
     <section
       aria-label="编辑器终端"
-      className={`relative flex shrink-0 flex-col overflow-hidden bg-panel ${shown ? '' : 'hidden'}`}
-      style={{ height: dragHeight ?? storedHeight }}
+      inert={!shown}
+      className={`terminal-panel relative flex shrink-0 flex-col overflow-hidden bg-panel ${
+        shown ? 'is-open' : ''
+      }`}
+      style={{ '--terminal-height': `${dragHeight ?? storedHeight}px` }}
     >
+      <div
+        className="terminal-panel-inner flex shrink-0 flex-col"
+        style={{ height: dragHeight ?? storedHeight }}
+      >
       <div
         role="separator"
         aria-orientation="horizontal"
@@ -361,6 +368,7 @@ export const EditorTerminal = forwardRef(function EditorTerminal({ cwd, hidden =
           resolveCwd={resolveCwd}
           onRead={markRead}
         />
+      </div>
       </div>
     </section>
   )

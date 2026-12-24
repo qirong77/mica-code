@@ -14,7 +14,10 @@ import { filterCurrentThinking } from './chat-thinking'
 import { historyPage } from './chat-history-page'
 import { createCloudTurnReader, createExternalTurnReader } from './chat-follow.js'
 import { readCloudLiveTurn } from '@packages/mica-session/cloudLiveTurn.js'
-import { connectLocalHostControl } from '@packages/mica-session/localHostControl.js'
+import {
+  connectLocalHostControl,
+  localHostControlPath
+} from '@packages/mica-session/localHostControl.js'
 import { MICA_METHODS } from '@packages/mica-runtime/codexProtocol.js'
 import { isDirectory } from './cwd-utils'
 import {
@@ -229,6 +232,22 @@ function applyRunSessionTags(run, sessionId) {
       error: error instanceof Error ? error.message : String(error)
     })
   }
+}
+
+/**
+ * 收尾通知要不要「不亮未读」：子代理是模型派出去的活，跑完不亮未读（与侧栏同一口径，
+ * 见 session-state.js）——它的完成无人会去点开「看过」，只会给 dock 留一个找不到对象的
+ * 未读计数。报错仍照常亮（红点那条判定排在子代理豁免之前），判定时读不到元数据也按
+ * 普通会话来。
+ */
+function quietForSubagent(extra, sessionId) {
+  if (!sessionId) return extra
+  try {
+    if (isSubagentSessionId(sessionId)) extra.silent = true
+  } catch {
+    // 元数据读不到不该影响这一轮的收尾
+  }
+  return extra
 }
 
 function settlePluginRun(id, run, payload) {
@@ -1439,6 +1458,27 @@ function handleChatHostError(id, run, child, error) {
   }
 }
 
+/**
+ * 附着的控制通道关掉之后，这一轮是不是还在别处跑。
+ *
+ * 控制通道只在这一轮存在于（宿主 `onIdle` 时收起，指针文件随之删除），所以「连接关了」
+ * 本身不能证明这一轮没跑完：轮次收尾那一刻，最后一帧 `turn/completed` 完全可能没赶上
+ * 我们这条连接（宿主把应答压在轮次收尾之后写、或者通道先收起）。反过来，只要还有宿主
+ * 发布着这条会话的控制通道、或者仍持有它的 turn lease，就说明那一轮确实还在跑——我们丢
+ * 掉的只是观察通道。
+ *
+ * 判定不了（没有会话 id、id 不合法）时按「还在跑」处理：宁可多说一句「连接中断了」，
+ * 也不要把真正没跑完的一轮说成正常结束。
+ */
+function attachedHostStillRunning(run) {
+  const sessionId = runSessionId(run)
+  if (!sessionId || !isValidSessionId(sessionId)) return true
+  if (localHostControlPath(sessionId)) return true
+  // 云端的租约由 Session Service 持有，本机看不到；控制通道是否还发布着就是唯一线索。
+  if (cloudMode()) return false
+  return hasLiveTurnLease(sessionId)
+}
+
 function handleChatHostClose(id, run, child, exitCode, signal) {
   residentRuns.delete(run)
   if (runs.get(id) !== run) {
@@ -1451,13 +1491,20 @@ function handleChatHostClose(id, run, child, exitCode, signal) {
   // 主动中止（用户点停 / 回收进程）不是异常，日志与通知共用这一个口径。
   const aborted = run.aborting || run.disposed === true
   const active = Boolean(run.running || run.currentTurnId)
+  // 附着宿主收起了控制通道，但这一轮其实已经收尾（没有进程还持着租约、也没有宿主再
+  // 发布控制通道）：这不是中断，是我们错过了最后一帧 `turn/completed`。
+  const settledAfterClose = Boolean(
+    active && run.external && !aborted && !attachedHostStillRunning(run)
+  )
   // 异常退出的现场只留在内存里的 run.stderr 上，进程一走（崩溃、被 OOM 杀、宿主
   // 自己 exit）就彻底没了。这里补一条落盘记录，事后能回答「它为什么死的」。
   //
   // 这条不能跟着下面的 `exitSent` 走：一轮跑完后 `exitSent` 就置 true 了，而宿主
   // 空闲时 RSS 正处在峰值，被 OOM 杀掉恰恰发生在这一段。
   if (!aborted && (active || signal || exitCode !== 0 || run.stderr.trim())) {
-    logger('host').warn('host.exit', {
+    // 附着通道在轮次结束收起、而这一轮确实已经收尾：这是正常收尾，不该记成 warn。
+    const level = settledAfterClose ? 'info' : 'warn'
+    logger('host')[level]('host.exit', {
       nodeId: id,
       pid: child.pid ?? undefined,
       external: run.external === true,
@@ -1466,6 +1513,7 @@ function handleChatHostClose(id, run, child, exitCode, signal) {
       exitCode,
       signal,
       running: run.running === true,
+      settled: settledAfterClose || undefined,
       stderr: run.stderr.trim().slice(-2000) || undefined
     })
   }
@@ -1474,6 +1522,21 @@ function handleChatHostClose(id, run, child, exitCode, signal) {
       run.sessionId || run.requestedSessionId
         ? { sessionId: run.sessionId || run.requestedSessionId }
         : {}
+    if (settledAfterClose) {
+      // 这一轮已经跑完，只是宿主的控制通道先一步收起了：按正常结束收尾，页面随后从存档
+      // 读到真实结果（完成、报错还是中止以会话记录为准），侧栏的运行灯也跟着落回。
+      rejectUnansweredTurns(id, run, 'chat host 已退出，请重试', { silent: true })
+      if (!run.disposed) {
+        postNotify(
+          `${id}:mica`,
+          'turn.completed',
+          quietForSubagent(extra, run.sessionId || run.requestedSessionId)
+        )
+      }
+      sendChatExit(id, run, { exitCode, signal })
+      settlePendingHostRequests(run, 'chat host 已退出，请重试')
+      return
+    }
     // stderr 常常在 close 之后才到，退而求其次用退出码，别让错误只剩一句「已退出」。
     const cause = signal || `code ${exitCode ?? 'unknown'}`
     const failure = run.external
@@ -1619,6 +1682,11 @@ function createAttachedRun(id, sender, sessionId, child) {
     maintenance: null,
     aborting: false,
     exitSent: false,
+    /**
+     * 本连接上已经收到过这一轮的 `turn/completed`：此后才到的 attach 快照与重放都更旧，
+     * 不能再把这一轮标回运行中（见 seedAttachedRun）。
+     */
+    liveTurnSettled: false,
     sequence: 0,
     currentTurnId: null,
     requestSeq: 0,
@@ -1666,10 +1734,16 @@ function seedAttachedRun(id, run, snapshot) {
   run.prompt = typeof snapshot.prompt === 'string' ? snapshot.prompt : ''
   run.clientMessageId = null
   run.startedAt = Number.isFinite(snapshot.startedAt) ? snapshot.startedAt : Date.now()
-  run.currentTurnId =
-    typeof snapshot.turnId === 'string' && snapshot.turnId ? snapshot.turnId : null
-  run.running = true
-  run.exitSent = false
+  // 快照说的是「宿主处理 attach 那一刻」的状态，而应答要排队等宿主手上的活干完才写得出来
+  // （轮次收尾的 checkpoint / 钩子都排在它前面）。这中间实时通知已经可能到了，包括这一轮
+  // 的 `turn/completed`：一手信息比快照新，不能用快照把收尾了的一轮标回运行中——那样宿主
+  // 随后收起控制通道时，界面会把它报成「连接中断」。
+  if (!run.liveTurnSettled) {
+    run.currentTurnId =
+      typeof snapshot.turnId === 'string' && snapshot.turnId ? snapshot.turnId : null
+    run.running = true
+    run.exitSent = false
+  }
   run.aborting = false
   run.lastActivityAt = Date.now()
   for (const entry of Array.isArray(snapshot.replay) ? snapshot.replay : []) {
@@ -1908,6 +1982,9 @@ function handleHostNotification(id, run, notification, options = {}) {
   const replay = options.replay === true
 
   if (method === 'turn/started') {
+    // 这一轮已经在本连接上收过尾了（握手期间先到的 `turn/completed`）：重放的是更早的
+    // 快照，不能再把它标回运行中。
+    if (replay && run.liveTurnSettled) return
     // 常驻 host 跨 turn 复用同一 run，恢复会话也带 requestedSessionId：
     // 必须每轮都发 turn.started，notifyServer 据此点亮侧栏运行灯
     // （agentRunning=true）；节点绑定幂等，重复发送无害。
@@ -1930,7 +2007,7 @@ function handleHostNotification(id, run, notification, options = {}) {
     // 这条通知里。补进对话的用户行由渲染层的 appendRunStartedMessage 负责，它按
     // clientMessageId / 末尾同文本幂等，重复推送不会多出一行。
     const text = typeof params.text === 'string' ? params.text.trim() : ''
-    if (text) {
+    if (text && !(replay && run.liveTurnSettled)) {
       // A plugin submission has no optimistic row. Reusing the previous turn's id
       // would update its timestamp instead of inserting this new command.
       run.clientMessageId = null
@@ -1972,16 +2049,10 @@ function handleHostNotification(id, run, notification, options = {}) {
     const currentSessionId = run.sessionId || run.requestedSessionId
     const extra = currentSessionId ? { sessionId: currentSessionId } : {}
     if (!replay) {
-      // 子代理是模型派出去的活，跑完不亮未读（与侧栏同一口径，见 session-state.js）：
-      // 它的完成无人会去点开「看过」，只会给 dock 留一个找不到对象的未读计数。
-      // 报错仍照常亮（红点那条判定排在子代理豁免之前），判定时读不到元数据也按普通会话来。
-      if (reason !== 'error' && currentSessionId) {
-        try {
-          if (isSubagentSessionId(currentSessionId)) extra.silent = true
-        } catch {
-          // 元数据读不到不该影响这一轮的收尾
-        }
-      }
+      // 这一轮已经收尾是**一手信息**：附着握手期间到达的实时通知不能被随后拿到的
+      // `mica/host/attach` 快照盖回运行中（见 seedAttachedRun）。
+      run.liveTurnSettled = true
+      if (reason !== 'error') quietForSubagent(extra, currentSessionId)
       if (reason === 'completed') {
         postNotify(`${id}:mica`, 'turn.completed', extra)
       } else if (reason === 'aborted') {

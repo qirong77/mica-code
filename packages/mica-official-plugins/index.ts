@@ -3,7 +3,6 @@ import askSetup from '../../plugins/ask/index.js';
 import browserControlSetup from '../../plugins/browser-control/index.js';
 import commitSetup from '../../plugins/commit/index.js';
 import computerUseSetup from '../../plugins/computer-use/index.js';
-import connectionsSetup from '../../plugins/connections/index.js';
 import floatingWindowSetup from '../../plugins/floatingwindow/index.js';
 import globalSearchSetup from '../../plugins/global-search/index.js';
 import maccySetup from '../../plugins/mica-maccy/index.js';
@@ -52,7 +51,6 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   ssh: sshSetup,
   subagent: subagentSetup,
   'computer-use': computerUseSetup,
-  connections: connectionsSetup,
   floatingwindow: floatingWindowSetup,
   'global-search': globalSearchSetup,
   'mica-maccy': maccySetup,

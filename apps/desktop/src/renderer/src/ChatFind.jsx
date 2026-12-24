@@ -291,7 +291,6 @@ export function ChatFind({
     <div
       className="chat-find no-drag"
       role="search"
-      data-no-chat-focus
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()

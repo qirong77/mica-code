@@ -408,7 +408,7 @@ async function loadPage(state, url) {
   } catch (error) {
     console.error('[mica-code-app] 页面加载失败', error)
     // 加载不上时窗口里还是上一份页面，授权来源不能跟着换：否则「切过去失败」之后本机
-    // 页面就连探活、切回都被判成 Forbidden sender，整张 Connections 卡片都用不了。
+    // 页面就连探活、切回都被判成 Forbidden sender，整扇运行电脑窗口都用不了。
     return
   }
   // 仅外壳主动加载的入口授予客户端能力；页面自己的重定向不能扩大授权来源。

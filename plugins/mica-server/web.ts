@@ -5,8 +5,8 @@ import type { PluginWebContext, PluginWebHandler } from '@packages/mica-plugin/i
 /**
  * Composer-facing read model for registered computers.
  *
- * This deliberately reads the account-level machine registry rather than the
- * local Connections address book. Registration owns computer identity; the
+ * This deliberately reads the account-level machine registry. Registration
+ * owns computer identity; the composer never keeps a second address book.
  */
 export default function createWeb(context: PluginWebContext): PluginWebHandler {
   return {

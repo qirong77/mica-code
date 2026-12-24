@@ -22,6 +22,7 @@ import { BranchPicker } from './BranchPicker'
 import { ChatView } from './ChatView'
 import { droppedFilePaths } from './composer-drop'
 import { CwdPicker as CwdModal } from './CwdPicker'
+import { useHoverOpen } from './hover-open'
 import {
   cachedChatNodes,
   nextChatCache,
@@ -48,6 +49,7 @@ import { SessionQuickOpen } from './SessionQuickOpen'
 import { runSessionMenuPluginAction, useSessionMenuPlugins } from './session-menu-plugins'
 import TerminalKeyBar from './TerminalKeyBar'
 import { readAppUrl, sessionShareUrl, urlWithState } from './app-url'
+import { remoteWindowInfo } from './runtime-url'
 import { TextPrompt } from './text-prompt'
 import { copyText } from './transport'
 import { StatusBarAction } from './StatusBarAction'
@@ -2625,6 +2627,23 @@ export default function App({ takeInitialPreview } = {}) {
         : null,
     [activeNode?.sessionId, sessions]
   )
+  // 「运行电脑」打开的是同一个 origin 上的新窗口，窗口自己的地址带着 `remoteMachine`。
+  // 这里只负责把这扇窗和本机窗口区分开：标题、顶栏底色与机器名。机器名优先用会话
+  // 归属里的那份（改名后仍准确），其次才是打开窗口时带上的显示名。
+  const [remoteWindowId] = useState(() => remoteWindowInfo(window.location.search)?.id || '')
+  const remoteWindow = useMemo(() => {
+    if (!remoteWindowId) return null
+    const info = remoteWindowInfo(window.location.search)
+    if (!info) return null
+    const sessionName =
+      activeSessionRow?.remoteSource?.machineId === info.id
+        ? activeSessionRow.remoteSource.machineName
+        : ''
+    return {
+      ...info,
+      name: sessionName || info.name || `${info.id.slice(0, 8)}…`
+    }
+  }, [activeSessionRow, remoteWindowId])
   // 分享链接打开的是某个具体会话：浏览器标签标题跟着会话名走，而不是固定的站点名。
   const shareSessionTitle = shareView
     ? String(activeSessionRow?.title || activeNode?.text || '').trim()
@@ -2633,6 +2652,11 @@ export default function App({ takeInitialPreview } = {}) {
     if (!shareView || !shareSessionTitle) return
     document.title = shareSessionTitle
   }, [shareView, shareSessionTitle])
+  // 窗口标题是 macOS 标题栏里唯一能写的字：把机器名放进去，多开几台电脑时一眼分得出。
+  useEffect(() => {
+    if (!remoteWindow || shareView) return
+    document.title = `${remoteWindow.name} — Mica Code`
+  }, [remoteWindow, shareView])
   // 顶栏图标按「当前这条会话」归属：只显示这条会话自己开的窗口，切走就一起消失。
   // 没有归属的窗口不在这里出现——主进程会直接把它们销毁（归属是图标的唯一依据）。
   const activeBrowsers = useMemo(() => nodeBrowsers(browsers, activeNode), [browsers, activeNode])
@@ -3223,6 +3247,26 @@ export default function App({ takeInitialPreview } = {}) {
     if (options?.applied) return
     requestAnimationFrame(() => cwdButtonRef.current?.focus())
   }, [])
+  // 悬停预览收起时不要把焦点拉回按钮：鼠标只是路过工具栏，焦点该留在原来的输入框里。
+  const dismissBranchPicker = useCallback(() => setBranchPickerOpen(false), [])
+  const dismissCwdPicker = useCallback(() => setCwdModalOpen(false), [])
+  const branchHover = useHoverOpen({
+    enabled: !isMobile && !cwdModalOpen && !prompt,
+    open: branchPickerOpen,
+    onOpen: () => setBranchPickerOpen(true),
+    onClose: dismissBranchPicker,
+    triggerRef: branchButtonRef
+  })
+  const cwdHover = useHoverOpen({
+    enabled: !isMobile && !branchPickerOpen && !prompt,
+    open: cwdModalOpen,
+    onOpen: () => {
+      setCwdSwitchError('')
+      setCwdModalOpen(true)
+    },
+    onClose: dismissCwdPicker,
+    triggerRef: cwdButtonRef
+  })
   const setCollapsed = () => {
     setSidebarCollapsed((value) => !value)
   }
@@ -3430,6 +3474,7 @@ export default function App({ takeInitialPreview } = {}) {
   const contextInComposer = view === 'chat' && !!activeId && !pluginPage
   const cwdButton = (contextInComposer || activeCwd) && (
     <StatusBarAction
+      {...cwdHover.hoverProps}
       ref={cwdButtonRef}
       type="button"
       disabled={shareView}
@@ -3448,8 +3493,9 @@ export default function App({ takeInitialPreview } = {}) {
           : `ml-auto min-w-0 truncate px-1.5 py-0.5 text-right ${cwdValid ? 'text-fg-dim' : ''}`
       }
       onClick={() => {
+        cwdHover.pin()
         setCwdSwitchError('')
-        setCwdModalOpen((open) => !open)
+        setCwdModalOpen(true)
       }}
     >
       {contextInComposer ? (
@@ -3465,6 +3511,7 @@ export default function App({ takeInitialPreview } = {}) {
   const branchName = gitIsCurrent && git.status?.root ? git.status.branch || 'detached' : null
   const branchButton = branchName && (
     <StatusBarAction
+      {...branchHover.hoverProps}
       ref={branchButtonRef}
       type="button"
       disabled={shareView}
@@ -3479,7 +3526,10 @@ export default function App({ takeInitialPreview } = {}) {
               activeCwd ? 'max-w-[min(45vw,20rem)] shrink-0' : 'min-w-0'
             }`
       }
-      onClick={() => setBranchPickerOpen((open) => !open)}
+      onClick={() => {
+        branchHover.pin()
+        setBranchPickerOpen(true)
+      }}
     >
       <IconGitBranch size={contextInComposer ? 15 : 13} className="shrink-0" />
       <span className="truncate">{branchName}</span>
@@ -3494,10 +3544,14 @@ export default function App({ takeInitialPreview } = {}) {
             : shareView ? 'grid size-full grid-cols-1' : 'workspace-grid grid size-full'
         }
         data-sidebar-collapsed={!isMobile && !shareView && sidebarCollapsed || undefined}
+        data-remote-machine={remoteWindow ? remoteWindow.id : undefined}
+        style={
+          remoteWindow ? { '--remote-machine-hue': String(remoteWindow.hue) } : undefined
+        }
       >
         {isMobile && sessionsOpen && !shareView && (
           <div
-            className="fixed inset-0 z-[9050] bg-black/55"
+            className="mobile-drawer-backdrop fixed inset-0 z-[9050] bg-black/55"
             aria-hidden="true"
             onClick={closeMobileDrawer}
           />
@@ -3507,10 +3561,10 @@ export default function App({ takeInitialPreview } = {}) {
             inert={isMobile ? !sessionsOpen : sidebarCollapsed}
             className={
               isMobile
-                ? `safe-top safe-bottom absolute inset-y-0 left-0 z-[9100] flex w-[86vw] max-w-[330px] min-w-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 ${
+                ? `app-sidebar safe-top safe-bottom absolute inset-y-0 left-0 z-[9100] flex w-[86vw] max-w-[330px] min-w-0 flex-col overflow-hidden border-r border-line bg-panel transition-transform duration-200 ${
                     sessionsOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
                   }`
-                : 'safe-top safe-bottom relative flex min-w-0 flex-col overflow-hidden border-r border-line bg-panel'
+                : 'app-sidebar safe-top safe-bottom relative flex min-w-0 flex-col overflow-hidden border-r border-line bg-panel'
             }
           >
             {!isMobile && !sidebarCollapsed && (
@@ -3712,14 +3766,14 @@ export default function App({ takeInitialPreview } = {}) {
               onForkSession={forkSession}
               onNewMachine={() => {
                 closeMobileDrawer()
-                openConfigPage('plugins', 'connections')
+                openConfigPage('plugins', 'mica-server')
               }}
             />
           </aside>
         )}
         <main className="relative flex min-w-0 min-h-0 flex-1 flex-col overflow-hidden bg-canvas">
           <header
-            className={`safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-nav-fg transition-[padding] ${isMobile ? 'h-11 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarCollapsed ? 'pl-30' : ''}`}
+            className={`chat-topbar safe-top drag-region flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-3 font-medium text-nav-fg transition-[padding] ${isMobile ? 'h-11 text-sm' : 'h-8 text-xs'} ${!isMobile && !shareView && sidebarCollapsed ? 'pl-30' : ''}`}
           >
             {isMobile && !shareView && (
               <ArcoAction
@@ -3733,6 +3787,15 @@ export default function App({ takeInitialPreview } = {}) {
               >
                 <IconMenu2 size={19} />
               </ArcoAction>
+            )}
+            {remoteWindow && (
+              <span
+                className="remote-machine-chip shrink-0"
+                title={`这扇窗口连接的是「${remoteWindow.name}」`}
+              >
+                <span className="remote-machine-chip-dot" aria-hidden="true" />
+                <span className="max-w-44 truncate">{remoteWindow.name}</span>
+              </span>
             )}
             {/* 返回对话是主区顶栏最左的入口（与 CLI 的 prompt 前导一致）：非对话视图
                 下始终出现在最前，不要挪回右侧（分享页也留着它：那页只是没有左侧会话
@@ -3959,16 +4022,23 @@ export default function App({ takeInitialPreview } = {}) {
             )}
           </div>
           {/* 底部终端面板（VSCode 风格）：顶栏终端图标 / Ctrl+` 控制显隐，拖顶边调高度。
-              收起时留在页面上但不占位（hidden），PTY 与滚动缓冲不会被丢掉。 */}
+              收起时留在页面上，高度收到 0 并移出键盘顺序，PTY 与滚动缓冲不会被丢掉。 */}
           {terminalMounted && (
             <section
               ref={terminalPanelRef}
               aria-label="终端面板"
+              inert={!terminalVisible}
               className={`terminal-panel relative flex shrink-0 flex-col overflow-hidden bg-panel ${
-                terminalVisible ? '' : 'hidden'
+                terminalVisible ? 'is-open' : ''
               }`}
-              style={{ height: terminalHeight }}
+              style={{ '--terminal-height': `${terminalHeight}px` }}
             >
+              {/* 内层固定成展开后的高度：外层只做 0 ↔ 高度的裁切动画，xterm 在抽屉
+                  推拉过程中不会跟着 ResizeObserver 反复重排。 */}
+              <div
+                className="terminal-panel-inner flex shrink-0 flex-col"
+                style={{ height: terminalHeight }}
+              >
               <div
                 role="separator"
                 aria-orientation="horizontal"
@@ -4080,12 +4150,13 @@ export default function App({ takeInitialPreview } = {}) {
                 </Suspense>
                 {isMobile && rightActiveTerm && <TerminalKeyBar onSend={sendTerminalKey} />}
               </div>
+              </div>
             </section>
           )}
           {/* 侧栏点开的文本文件占住对话区这一块（不盖侧栏、也不卸掉下面的对话）：
               关掉、或点任意一条会话就回到对话。 */}
           {openDocument && (
-            <div className="absolute inset-0 z-20 flex flex-col bg-canvas">
+            <div className="document-pane-enter absolute inset-0 z-20 flex flex-col bg-canvas">
               <Suspense fallback={null}>
                 <DocumentPane doc={openDocument} onClose={() => setOpenDocument(null)} />
               </Suspense>
@@ -4175,6 +4246,7 @@ export default function App({ takeInitialPreview } = {}) {
           canOperate={canChangeBranch}
           onChanged={branchChanged}
           onClose={closeBranchPicker}
+          autoFocus={!branchHover.byHover}
           // 移动端软键盘会改变可视高度，贴按钮定位容易算出屏幕外；窄屏仍用居中面板。
           anchorRef={isMobile ? null : branchButtonRef}
         />
@@ -4196,6 +4268,7 @@ export default function App({ takeInitialPreview } = {}) {
           invalid={!cwdValid}
           error={cwdSwitchError}
           recent={recentCwds}
+          autoFocus={!cwdHover.byHover}
           anchorRef={isMobile ? null : cwdButtonRef}
           anchorAlign={contextInComposer ? 'start' : 'end'}
           onClose={closeCwdPicker}

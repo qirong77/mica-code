@@ -341,37 +341,8 @@
   border-radius: 24%;
 }
 
-/* 收起建议时保持输入基线，尤其是输入首字和清空草稿的瞬间。 */
-.main-chat:not(.is-mobile) .chat-start-suggestions { min-height: 51px; }
-.chat-start-actions [role='group'] {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-block: 16px 3px;
-}
-
-.main-chat .chat-start-action.arco-btn {
-  display: inline-flex;
-  justify-content: center;
-  gap: 7px;
-  padding: 0 11px;
-  height: 32px;
-  border-radius: 9px;
-  border: 1px solid var(--color-line-soft);
-  color: var(--color-fg-soft);
-  background: var(--color-overlay-subtle);
-  font: 500 12px var(--reading-font);
-}
-
-.main-chat .chat-start-action.arco-btn:is(:hover, :focus-visible) {
-  color: var(--color-fg-strong);
-  border-color: var(--color-line-strong);
-  background: var(--color-overlay);
-}
-
 @container chat-pane (max-height: 435px) {
-  .main-chat .chat-start-title, .chat-start-actions { display: none; }
+  .main-chat .chat-start-title { display: none; }
 }
 
 .main-chat .chat-start :is(.composer-role-menu, .chat-composer-more-menu) {
@@ -507,17 +478,35 @@
   padding-inline-start: 0;
 }
 
-.turn-files {
-  width: min(100%, 530px);
-  margin-block-start: 12px;
+/* 文件回执：脚注里一枚图标按钮，紧挨 Fork；点开才铺出这一轮写过的文件。
+   尺寸与悬停交给 `.chat-message-footer .arco-btn` 那条统一规则，这里只补打开态。 */
+.main-chat .chat-message-files { flex: none; }
+.main-chat .chat-message-files svg { opacity: 0.8; }
+.main-chat .chat-message-footer .chat-message-files.is-open {
+  background: var(--color-active);
+  color: var(--color-fg-strong);
+}
+
+.turn-files-popover {
   padding: 4px;
-  border: 1px solid var(--color-line-soft);
-  border-radius: 11px;
-  background: var(--color-overlay-subtle);
+}
+
+.turn-files-popover :is(.arco-popover-content, .arco-popover-inner) {
+  padding: 0;
+}
+
+.turn-files {
+  width: 100%;
+  max-height: min(320px, 60vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  border: 0;
+  background: transparent;
   font: var(--chat-log-font-size)/1.5 var(--reading-font);
   color: var(--color-fg-muted);
 }
-.turn-files-head { padding: 4px 8px 6px; font-weight: 500; }
+.turn-files-head { padding: 5px 8px 6px; font-weight: 500; }
 .turn-file { display: flex; align-items: center; gap: 6px; padding-inline-end: 9px; border-radius: 7px; }
 .turn-file:is(:hover, :focus-within) { background: var(--color-overlay); }
 .turn-files .turn-file-open.arco-btn, .turn-files .turn-files-toggle.arco-btn {
@@ -541,16 +530,12 @@
 .turn-file[data-action='add'] :is(.turn-file-open svg, .turn-file-action) { color: var(--color-success); }
 .turn-file-actions { display: flex; gap: 2px; opacity: 0; transition: opacity var(--motion-fast); }
 .turn-file:is(:hover, :focus-within) .turn-file-actions { opacity: 1; }
-.turn-files-more { max-height: 32cqh; overflow: auto; overscroll-behavior: contain; }
-.turn-files .turn-files-toggle.arco-btn { width: 100%; color: var(--color-fg-muted); justify-content: space-between; }
-.turn-files-toggle svg { transition: transform var(--motion-base) var(--ease-soft); }
-.turn-files-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
 @container chat-pane (max-width: 520px) {
   .turn-file-open span { display: none; }
 }
 @media (hover: none), (pointer: coarse) {
   .turn-file-actions { opacity: 1; }
-  .turn-files .turn-file-open.arco-btn, .turn-files .turn-files-toggle.arco-btn { height: 44px; }
+  .turn-files .turn-file-open.arco-btn { height: 44px; }
   .turn-files .turn-file-actions .arco-btn { width: 40px; height: 44px; }
 }
 
@@ -578,7 +563,8 @@
 }
 
 .main-chat .chat-message:hover > .chat-message-footer,
-.main-chat .chat-message:focus-within > .chat-message-footer {
+.main-chat .chat-message:focus-within > .chat-message-footer,
+.main-chat .chat-message:has(.chat-message-files.is-open) > .chat-message-footer {
   opacity: 1;
 }
 
@@ -1842,24 +1828,19 @@ html[data-appearance='light']
   max-height: calc(100% - clamp(112px, 22cqh, 220px));
 }
 @container chat-pane (min-width: 680px) {
+  .main-chat .chat-ask-answers:has(> .chat-ask-option:nth-child(2)):not(:has(> .chat-ask-option:nth-child(3))) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding-block: 10px 14px;
+  }
   .main-chat .chat-ask-answers:has(> .chat-ask-option:nth-child(3)):not(:has(> .chat-ask-option:nth-child(4))) {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-    padding-block: 10px;
+    gap: 8px;
+    padding-block: 10px 14px;
   }
   .main-chat .chat-ask-answers .chat-ask-input-row { grid-column: 1 / -1; }
-  .main-chat .chat-ask-answers .chat-ask-option {
-    padding: 9px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--color-line);
-    background: var(--color-canvas);
-    transition: background-color var(--motion-fast), border-color var(--motion-fast);
-  }
-  .main-chat .chat-ask-answers .chat-ask-option:is(:hover, :focus-visible, [aria-pressed='true']) {
-    border-color: var(--color-ask);
-    background: color-mix(in srgb, var(--color-ask) 7%, var(--color-canvas));
-  }
 }
 
 /* 空态也是弹层里的一行：左右留白与选项一致，不然「没有匹配的角色」会贴着边框。 */
@@ -1947,19 +1928,28 @@ html[data-appearance='light']
 .main-chat .chat-ask-detail .code-view {
   margin: 0; padding: 4px 0; max-width: 100%; overflow: auto; font-size: 13px;
 }
-.chat-ask-answers { display: flex; flex-direction: column; padding: 8px 16px 16px; }
+.chat-ask-answers { display: flex; flex-direction: column; gap: 6px; padding: 8px 16px 14px; }
 .chat-ask-detail + .chat-ask-answers { padding-top: 4px; }
-.main-chat .chat-ask-option, .main-chat .chat-ask-input-row {
+.main-chat .chat-ask-option {
   display: flex; flex-direction: row; align-items: baseline; gap: 8px;
-  min-width: 0; padding: 6px 8px; border: 0; border-radius: 4px; background: transparent;
+  min-width: 0; padding: 7px 9px; border: 1px solid var(--color-line); border-radius: 7px;
+  background: var(--color-canvas);
+  transition: background-color var(--motion-fast), border-color var(--motion-fast);
 }
-.main-chat .chat-ask-option:hover:not(:disabled) { background: var(--color-overlay-strong); }
-.main-chat .chat-ask-option[aria-pressed='true'] { background: var(--color-active); }
+.main-chat .chat-ask-input-row {
+  display: flex; flex-direction: row; align-items: center; gap: 8px;
+  min-width: 0; padding: 0; border: 0; border-radius: 4px; background: transparent;
+}
+.main-chat .chat-ask-option:is(:hover, :focus-visible, [aria-pressed='true']):not(:disabled) {
+  border-color: var(--color-ask);
+  background: color-mix(in srgb, var(--color-ask) 7%, var(--color-canvas));
+}
 .main-chat .chat-ask-option:focus-visible { outline: 1px solid var(--color-ask); outline-offset: -1px; }
 .chat-ask-number { flex: none; min-width: 1.1em; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
-.chat-ask-option-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.chat-ask-option-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.chat-ask-option-label { color: var(--color-fg-strong); font-weight: 600; line-height: 1.35; }
+.chat-ask-option-desc { color: var(--color-fg-muted); font-size: 11.5px; line-height: 1.45; }
 .chat-ask-option > svg { align-self: center; flex: none; color: var(--color-ask); }
-.main-chat .chat-ask-input-row { margin-top: 4px; align-items: center; padding-block: 0; }
 .main-chat .chat-ask-input-row:only-child { padding-inline: 0; }
 .main-chat .chat-ask-input { flex: 1; min-width: 0; height: 30px; border: 1px solid var(--color-line-strong); border-radius: 4px; background: transparent; }
 .main-chat .chat-ask-input:focus { border-color: var(--color-ask); }

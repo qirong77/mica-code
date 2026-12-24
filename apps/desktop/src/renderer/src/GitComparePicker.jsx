@@ -155,7 +155,7 @@ export function GitComparePicker({ cwd, current, mode = 'base', onPick, onClose 
   const title = target ? '选择比较分支' : '选择目标分支'
   return createPortal(
     <div
-      className="fixed inset-0 z-[11000] bg-black/25"
+      className="picker-backdrop fixed inset-0 z-[11000] bg-black/25"
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -165,7 +165,7 @@ export function GitComparePicker({ cwd, current, mode = 'base', onPick, onClose 
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-title`}
-        className="absolute left-1/2 top-[max(48px,8vh)] flex max-h-[min(560px,80vh)] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 flex-col overflow-hidden rounded-md border border-line bg-panel text-fg-strong shadow-2xl"
+        className="picker-dialog-enter absolute left-1/2 top-[max(48px,8vh)] flex max-h-[min(560px,80vh)] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 flex-col overflow-hidden rounded-md border border-line bg-panel text-fg-strong shadow-2xl"
         onKeyDown={handleKey}
       >
         <div className="flex h-9 shrink-0 items-center gap-2 px-3">

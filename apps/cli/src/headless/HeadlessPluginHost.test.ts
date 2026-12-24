@@ -279,7 +279,7 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
     await host.dispose();
   });
 
-  // 压缩是「换一屏干净上下文」：上一次压缩的回执、重试结果、失败的长回复摘要都该跟着这次
+  // 压缩是「换一屏干净上下文」：上一次压缩的回执、重试结果、长回复摘要都该跟着这次
   // 压缩一起消失，只留下这次压缩的结论，而不是每压一次就多攒一行操作记录。
   it('压缩落盘时清掉旧的过程回执，只留下这次压缩的结果', async () => {
     const saveSpy = vi.fn(() => true);
@@ -321,6 +321,13 @@ describe('HeadlessPluginHost (headless === TUI plugin surface)', () => {
         variant: 'digest',
         status: 'warning',
         command: 'reply-digest:1',
+      },
+      {
+        role: 'notice',
+        content: '长回复摘要：这次改动的要点…',
+        variant: 'digest',
+        status: 'info',
+        command: 'reply-digest:2',
       },
     ];
 

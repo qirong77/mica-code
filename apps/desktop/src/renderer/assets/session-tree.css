@@ -159,7 +159,7 @@ button.session-tree-row {
   position: relative;
 }
 
-/* 与 Connections 卡片同一套表面；信息量比单行入口多，宽度和间距给足。 */
+/* 与运行电脑弹窗同一套浮层表面；信息量比单行入口多，宽度和间距给足。 */
 .session-filter-card {
   position: relative;
   display: grid;
@@ -335,6 +335,81 @@ button.session-tree-row {
 @media (pointer: coarse) {
   .session-filter-time-tag {
     min-height: 36px;
+  }
+}
+
+/*
+ * 搜索匹配范围：与上面的时间档同一条左右边缘。范围名放在分段轨里，
+ * 三个选项等分剩余宽度，计数贴右；不再是一排字号 11px 的裸文字按钮。
+ */
+.session-search-scope {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  margin-top: 6px;
+}
+.session-search-scope-track {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0;
+}
+.session-search-scope-label {
+  flex: none;
+  padding: 0 6px 0 0;
+  color: var(--color-fg-dim);
+  font-size: 11px;
+  line-height: 1;
+}
+.session-search-scope-option {
+  display: inline-flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--color-overlay);
+  color: var(--color-fg-muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast),
+    color var(--motion-fast);
+}
+.session-search-scope-option:hover {
+  color: var(--color-fg-strong);
+}
+.session-search-scope-option[aria-pressed='true'] {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+.session-search-scope-option:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+.session-search-scope-count {
+  flex: none;
+  color: var(--color-fg-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .session-search-scope-track {
+    height: 36px;
+  }
+  .session-search-scope-option {
+    height: 36px;
   }
 }
 

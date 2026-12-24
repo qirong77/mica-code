@@ -23,7 +23,8 @@ export function CwdPicker({
   error = '',
   busy = false,
   // 标题不再画在头部（只留搜索图标），名字靠 aria-label 保留给读屏与测试。
-  ariaLabel = '选择项目目录'
+  ariaLabel = '选择项目目录',
+  autoFocus = true
 }) {
   const [value, setValue] = useState(cwd || '')
   const [query, setQuery] = useState('')
@@ -45,8 +46,8 @@ export function CwdPicker({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose, pickerOpen])
   useEffect(() => {
-    if (!pickerOpen) inputRef.current?.focus()
-  }, [pickerOpen])
+    if (autoFocus && !pickerOpen) inputRef.current?.focus()
+  }, [autoFocus, pickerOpen])
   // 还没有任何记录时至少把当前目录列出来，面板不至于空着
   const entries = useMemo(() => {
     if (recent.length > 0) return recent
@@ -286,14 +287,14 @@ export function DirectoryPicker({ initialPath, onClose, onPick }) {
 
   return (
     <div
-      className="fixed inset-0 z-[12000] grid place-items-center bg-black/55 no-drag"
+      className="picker-backdrop fixed inset-0 z-[12000] grid place-items-center bg-black/55 no-drag"
       onClick={(event) => event.target === event.currentTarget && onClose()}
     >
       <section
         role="dialog"
         aria-modal="true"
         aria-label="选择文件夹"
-        className="mica-picker-surface flex h-[min(520px,80vh)] w-[min(520px,calc(100vw-24px))] flex-col overflow-hidden"
+        className="picker-dialog-enter mica-picker-surface flex h-[min(520px,80vh)] w-[min(520px,calc(100vw-24px))] flex-col overflow-hidden"
       >
         <h2 className="shrink-0 border-b border-line px-3.5 py-2.5 text-sm font-semibold text-fg-max">
           选择文件夹

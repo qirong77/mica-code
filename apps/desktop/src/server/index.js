@@ -322,7 +322,7 @@ function renderLoginPage({ next = '/', error = '', locked = false, enabled = tru
     ? `<p class="hint">这台机器没有开启远程访问：完整界面只在本机可用，别的设备只能打开分享链接。</p>`
     : error
       ? `<p class="error">${escapeHtml(error)}</p>`
-      : `<p class="hint">这台机器上的 Mica Code 要求先输入访问口令。口令在它侧栏的 Connections 卡片里（「局域网/公网可访问」）。</p>`
+      : `<p class="hint">这台机器上的 Mica Code 要求先输入访问口令。口令在输入框上方的「运行电脑」弹窗里（「局域网访问」）。</p>`
   return `<!doctype html>
 <html lang="zh-CN">
 <head>

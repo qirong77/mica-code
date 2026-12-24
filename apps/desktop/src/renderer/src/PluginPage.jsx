@@ -231,7 +231,7 @@ export function PluginPage({
   const Page = entry.staticPage ? null : entry.module.Page ?? entry.module.default
 
   return (
-    <div className="no-drag fixed inset-0 z-[9500] flex flex-col bg-canvas">
+    <div className="plugin-page-enter no-drag fixed inset-0 z-[9500] flex flex-col bg-canvas">
       <header className="drag-region grid h-10 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-2 border-b border-line bg-panel px-2">
         <div
           className={`flex min-w-0 items-center gap-2 ${isMobile ? 'col-span-3' : ''} ${hasMacWindowControls ? 'pl-20' : ''}`}
