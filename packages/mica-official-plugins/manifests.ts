@@ -9,7 +9,6 @@ import maccyManifest from '../../plugins/mica-maccy/plugin.json';
 import micaServerManifest from '../../plugins/mica-server/plugin.json';
 import quickButtonsManifest from '../../plugins/quick-buttons/plugin.json';
 import replyDigestManifest from '../../plugins/reply-digest/plugin.json';
-import scheduleManifest from '../../plugins/schedule/plugin.json';
 import scheduledTasksManifest from '../../plugins/scheduled-tasks/plugin.json';
 import sessionCompactManifest from '../../plugins/session-compact/plugin.json';
 import sessionInspectManifest from '../../plugins/session-inspect/plugin.json';
@@ -51,7 +50,6 @@ export const officialPluginManifests: PluginManifest[] = [
   readManifest(maccyManifest),
   readManifest(quickButtonsManifest),
   readManifest(replyDigestManifest),
-  readManifest(scheduleManifest),
   readManifest(threadManifest),
   readManifest(voiceInputManifest),
 ];

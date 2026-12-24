@@ -22,7 +22,6 @@ import mascotMicaServer from './icon-assets/mascot-mica-server.svg?raw';
 import mascotQuickButtons from './icon-assets/mascot-quick-buttons.svg?raw';
 import mascotReplyDigest from './icon-assets/mascot-reply-digest.svg?raw';
 import mascotRoleSwitch from './icon-assets/mascot-role-switch.svg?raw';
-import mascotSchedule from './icon-assets/mascot-schedule.svg?raw';
 import mascotSessionCompact from './icon-assets/mascot-session-compact.svg?raw';
 import mascotSessionInspect from './icon-assets/mascot-session-inspect.svg?raw';
 import mascotSessionRename from './icon-assets/mascot-session-rename.svg?raw';
@@ -44,7 +43,6 @@ import mascotTileMicaServer from './icon-assets/mascot-tile-mica-server.svg?raw'
 import mascotTileQuickButtons from './icon-assets/mascot-tile-quick-buttons.svg?raw';
 import mascotTileReplyDigest from './icon-assets/mascot-tile-reply-digest.svg?raw';
 import mascotTileRoleSwitch from './icon-assets/mascot-tile-role-switch.svg?raw';
-import mascotTileSchedule from './icon-assets/mascot-tile-schedule.svg?raw';
 import mascotTileSessionCompact from './icon-assets/mascot-tile-session-compact.svg?raw';
 import mascotTileSessionInspect from './icon-assets/mascot-tile-session-inspect.svg?raw';
 import mascotTileSessionRename from './icon-assets/mascot-tile-session-rename.svg?raw';
@@ -71,7 +69,6 @@ export const PLUGIN_ICON_ASSETS: Record<string, string> = {
   'mascot-quick-buttons': mascotQuickButtons,
   'mascot-reply-digest': mascotReplyDigest,
   'mascot-role-switch': mascotRoleSwitch,
-  'mascot-schedule': mascotSchedule,
   'mascot-session-compact': mascotSessionCompact,
   'mascot-session-inspect': mascotSessionInspect,
   'mascot-session-rename': mascotSessionRename,
@@ -93,7 +90,6 @@ export const PLUGIN_ICON_ASSETS: Record<string, string> = {
   'mascot-tile-quick-buttons': mascotTileQuickButtons,
   'mascot-tile-reply-digest': mascotTileReplyDigest,
   'mascot-tile-role-switch': mascotTileRoleSwitch,
-  'mascot-tile-schedule': mascotTileSchedule,
   'mascot-tile-session-compact': mascotTileSessionCompact,
   'mascot-tile-session-inspect': mascotTileSessionInspect,
   'mascot-tile-session-rename': mascotTileSessionRename,

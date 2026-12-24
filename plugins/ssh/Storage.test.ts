@@ -4,8 +4,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { acquireProcessLock } from '@packages/mica-common/processLock.js';
 import { emptyData, mutateData, readData, upsertHost } from './Hosts.js';
-import { emptyData as emptySchedule } from '../schedule/schedule.js';
-import { mutateSchedule, readScheduleData } from '../schedule/store.js';
 
 const fault = vi.hoisted(() => ({ file: '', code: '', rename: false }));
 vi.mock('node:fs', async (original) => {
@@ -43,7 +41,6 @@ const host = upsertHost(emptyData(), {
   auth: 'key',
   keyPath: '/mock/key',
 }).host;
-const task = { id: 't1', name: 'canary', start: '2026-11-01', end: '2026-11-02', color: 'blue', note: '' };
 const stores = [
   {
     name: 'ssh',
@@ -62,26 +59,6 @@ const stores = [
       mutateData(file, (data) => {
         callback();
         return { data, result: 'saved' };
-      }),
-  },
-  {
-    name: 'schedule',
-    valid: () => ({ ...emptySchedule(), tasks: [task] }),
-    invalid: [
-      null,
-      [],
-      {},
-      { version: 1, tasks: {} },
-      { version: 1, tasks: [null] },
-      { version: 1, tasks: [{ ...task, start: 'bad' }] },
-      { version: 1, tasks: [task, task] },
-      { version: 1, tasks: [{ ...task, note: 123 }] },
-    ],
-    read: readScheduleData,
-    mutate: (file: string, callback: ReturnType<typeof vi.fn>) =>
-      mutateSchedule(file, (data) => {
-        callback();
-        return { data, message: 'saved' };
       }),
   },
 ];
@@ -128,7 +105,7 @@ for (const store of stores) {
       await expect(store.mutate(file, mutation)).resolves.toBe('saved');
       expect(mutation).toHaveBeenCalledTimes(2);
       expect(fs.renameSync).toHaveBeenCalledTimes(2);
-      expect(store.read(file)).toMatchObject(store.name === 'ssh' ? { hosts: [host] } : { tasks: [task] });
+      expect(store.read(file)).toMatchObject({ hosts: [host] });
     });
 
     it('preserves the old file and removes the temporary file when atomic rename fails', async () => {

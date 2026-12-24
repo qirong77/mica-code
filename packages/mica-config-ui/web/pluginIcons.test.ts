@@ -64,17 +64,17 @@ describe('plugin icons', () => {
       const html = renderToStaticMarkup(createElement(PluginIcon, { name, variant }));
       return decodeURIComponent(html.match(/src="data:image\/svg\+xml;charset=utf-8,([^"]+)"/)![1]!);
     };
-    const original = PLUGIN_ICON_ASSETS['mascot-schedule']!;
-    const catalog = artwork('mascot-schedule', 'catalog');
+    const original = PLUGIN_ICON_ASSETS['mascot-todo']!;
+    const catalog = artwork('mascot-todo', 'catalog');
     expect(catalog).toContain('stroke-width="1.28"');
-    expect(catalog).toContain('stroke-width="1.76"');
-    expect(artwork('mascot-schedule', 'brand')).toBe(original);
-    expect(artwork('mascot-tile-schedule', 'catalog')).toBe(PLUGIN_ICON_ASSETS['mascot-tile-schedule']);
+    expect(catalog).toContain('stroke-width="1.60"');
+    expect(artwork('mascot-todo', 'brand')).toBe(original);
+    expect(artwork('mascot-tile-todo', 'catalog')).toBe(PLUGIN_ICON_ASSETS['mascot-tile-todo']);
     expect(resolvePluginIcon('clock', 'catalog')).toBe(PLUGIN_ICONS.clock);
   });
 
   it('matches header geometry and preserves explicit stroke, size and class in menus', () => {
-    const header = renderToStaticMarkup(createElement(PluginIcon, { name: 'mascot-schedule', size: 14 }));
+    const header = renderToStaticMarkup(createElement(PluginIcon, { name: 'mascot-role-switch', size: 14 }));
     expect(header).toContain('viewBox="0 0 24 24"');
     expect(header).toContain('width="14"');
     expect(header).toContain('stroke-width="2"');

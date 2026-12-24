@@ -105,11 +105,7 @@ export const PLUGIN_ICONS = {
   zap: Zap,
 } satisfies Record<string, LucideIcon>;
 
-// 14px 工具栏沿用 24 格、2 单位描边。用小云的两只眼睛代替日历点阵和切换箭头中间的头像。
-const calendarMark = createLucideIcon('CalendarMark', [
-  ['rect', { x: '3', y: '5', width: '18', height: '16', rx: '3', key: 'page' }],
-  ['path', { d: 'M7 3v4m10-4v4M3 10h18M9.5 14v3m5-3v3', key: 'rings-and-eyes' }],
-]);
+// 14px 工具栏沿用 24 格、2 单位描边。用小云的两只眼睛代替切换箭头中间的头像。
 const roleMark = createLucideIcon('RoleMark', [
   ['path', { d: 'M4 10a8.25 8.25 0 0 1 14-4l2 2m0-5v5h-5M20 14a8.25 8.25 0 0 1-14 4l-2-2m0 5v-5h5', key: 'swap' }],
   ['path', { d: 'M10 11v2m4-2v2', key: 'eyes' }],
@@ -127,7 +123,6 @@ const compactIcons: Record<string, LucideIcon> = {
   'mascot-quick-buttons': Zap,
   'mascot-reply-digest': FileText,
   'mascot-role-switch': roleMark,
-  'mascot-schedule': calendarMark,
   'mascot-session-compact': Archive,
   'mascot-session-inspect': FileSearch,
   'mascot-session-rename': TextCursorInput,

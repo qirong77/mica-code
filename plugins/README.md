@@ -485,9 +485,8 @@ export default function createApi(ctx: PluginApiContext): PluginApiHandler {
   加 `package.json` 的 `"type": "module"`），运行时从磁盘 import，安装 / 停用立刻生效。
   这类模块拿不到宿主的 `PluginApiError` 类，所以**按形状抛错**：`error.status` 是 4xx/5xx、
   `error.code` 是小写标识、`message` 是给人看的一句话；宿主认这三样，其余异常照旧归一成 500。
-  Schedule 是随包那一侧的样板：它不再提供工具，也不随包分发 skill，能力只剩接口；接口文档
-  由 `GET /plugin/schedule/api` 根路径的 `description` / `guide` / `endpoints` 提供，调用方
-  读完再按 `$MICA_DESKTOP_ORIGIN/plugin/schedule/api` 调端点。
+  接口文档由 `GET /plugin/<id>/api` 根路径的 `description` / `guide` / `endpoints` 提供，调用方
+  读完再按 `$MICA_DESKTOP_ORIGIN/plugin/<id>/api` 调端点。
   不再有单独一份「按需文档」入口（清单 `uriApis` 已删除）：需要模型按需加载的用法说明
   仍可随包做成 skill（如 `computer-use`），由能力的默认注入开关决定要不要列进提示词索引。
 
@@ -828,7 +827,7 @@ export function summary(api) { return api.currentHost() } // 可选：入口行�
 再声明 `page`，点这一行就不进浮层、直接打开整页：
 
 ```json
-"desktop": { "entry": { "label": "Schedule" }, "page": { "title": "排期" } }
+"desktop": { "entry": { "label": "示例" }, "page": { "title": "示例页" } }
 ```
 
 页面由宿主渲染在 `renderer/src/PluginPage.jsx` 里：盖住整个窗口，顶部一条 `← 返回对话` + 标题，
@@ -1358,7 +1357,7 @@ const child = spawn(micaExecutable, ['app-server', '--dir', cwd, '--parent', thi
 用户正文覆盖，界面快照带对应可用性。仅返回空正文不代表不可用，仍允许用户覆盖。
 
 工具参数、操作顺序与调用纪律统一写在工具描述中，不再额外注入同一份提示词或用 skill 包装同一个工具。
-提示词段落保留工具无法提供的动态事实和额外策略：例如 SSH 的会话主机范围、并发会话提醒。Todo 的计划纪律与 Web Search 的查证步骤归工具描述；Schedule 的调用纪律写在 `api.ts` 的 `description` / `guide` 里（接口文档即说明书，不再分发重复的说明 skill）。
+提示词段落保留工具无法提供的动态事实和额外策略：例如 SSH 的会话主机范围、并发会话提醒。Todo 的计划纪律与 Web Search 的查证步骤归工具描述。
 
 Capabilities 会显示当前会话各插件的工具、技能与提示词来源。用户可在 Plugins 页签开关整个插件的提示词注入，或在提示词控制中逐段开关、覆盖正文与恢复原文；插件的工具保持注册。控制存配置文档 `settings://prompt-controls`，下一轮开始生效。覆盖正文后该段使用固定内容，恢复原文后继续由 `render()` 动态生成；完整预览与最近实际发送的存档分开。
 

@@ -9,7 +9,6 @@ import maccySetup from '../../plugins/mica-maccy/index.js';
 import micaServerSetup from '../../plugins/mica-server/index.js';
 import quickButtonsSetup from '../../plugins/quick-buttons/index.js';
 import replyDigestSetup from '../../plugins/reply-digest/index.js';
-import scheduleSetup from '../../plugins/schedule/index.js';
 import scheduledTasksSetup from '../../plugins/scheduled-tasks/index.js';
 import sessionCompactSetup from '../../plugins/session-compact/index.js';
 import sessionInspectSetup from '../../plugins/session-inspect/index.js';
@@ -56,7 +55,6 @@ const officialSetups: Record<string, MicaPlugin['setup']> = {
   'mica-maccy': maccySetup,
   'quick-buttons': quickButtonsSetup,
   'reply-digest': replyDigestSetup,
-  schedule: scheduleSetup,
   thread: threadSetup,
   'voice-input': voiceInputSetup,
 };
