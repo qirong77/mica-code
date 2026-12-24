@@ -72,7 +72,7 @@ mica-server 只有 `serverUrl` 与 `machineName`，不配置 token。设备登�
 - **不落盘 provider 的原始 usage**：聚合网关会在 `usage.attribution.items` 里逐条回传 token 归因（实测一份 1085 条、单条 247KB），没有任何消费方——界面与统计只读记录自身的 `inputTokens` / `cachedInputTokens` / `outputTokens` / `totalTokens`。provider adapter 只写 token 数字，不要为了「留着排查网关」再把原始响应体加回来。
 - 上下文展示读取 `currentContextUsage(snapshot)`。`lastUsage.messageCount` 定位请求后的助手回复，新回执附 `responseTimestamp`。匹配服务商、模型和 Pi 用量后，只估算回复之后的消息。压缩快照 `displayUsage` 保存 `totalTokens`、`compactedAt`、覆盖的 `messageCount` 和当时的 `usageId`，首个请求前的 ID 为 `null`。旧 v1 压缩记录用时间和恢复时的消息长度定位。新回执替代压缩估算，Stats 始终读取原请求账本。`contextWindowSize` 取自运行时完整服务商规则，缺少模型容量的快照省略该字段。
 - 云模式的会话 meta（`getSessionMeta`）也按同一条规则出 `contextUsage`：`lastUsage` 认快照里的 `metadata.lastUsageKey`（主回执），找不到才回退到最新 `sequence`；直接取最新一条会把随后记账的子代理 / 辅助请求当成主用量，输入条和会话详情就对不上。`displayUsage` 有 `usageId` 时只在它等于主回执时作数（与 `packages/mica-context/contextUsage.js` 的 `activeDisplayUsage` 同一规则），没有 `usageId` 的旧记录才按 `compactedAt` / `occurredAt` 先后判断。轻量 history 只有 UI 行，占用读数用服务端 meta；完整解码的快照带 provider 消息，宿主在 `mergeServiceMeta` 里保留本地投影（含压缩后的尾部估算），不被服务端近似值盖掉。
-- 整轮自动重试同样保留已经发生的请求用量；回滚 provider 对话不是回滚计费账本。显式 fork 仍遵守原有的用量边界，不借此补造历史消费。
+- provider 请求级重试不会回滚已经发生的请求用量；回滚 provider 对话不是回滚计费账本。显式 fork 仍遵守原有的用量边界，不借此补造历史消费。
 
 ## 其它本机数据
 

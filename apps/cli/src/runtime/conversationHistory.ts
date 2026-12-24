@@ -54,7 +54,7 @@ export function uncommittedResponseText(responseText: string, committedResponseT
 
 /**
  * 消息数组里「真实用户输入」的下标：compact 边界与摘要也是 user role，
- * 但不是用户键入的内容，必须排除，否则回退点/截断点会落在压缩元数据上。
+ * 但不是用户键入的内容，必须排除，否则截断点会落在压缩元数据上。
  */
 export function userMessageIndexes(messages: unknown[]): number[] {
   const indexes: number[] = [];

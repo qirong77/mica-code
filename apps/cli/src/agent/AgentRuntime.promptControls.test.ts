@@ -225,7 +225,7 @@ describe('AgentRuntime prompt inspection', () => {
     expect(other.buildSystemPrompt()).toContain('Plugin instructions');
   });
 
-  it('accepts a host snapshot shared across whole-turn retry attempts', async () => {
+  it('accepts a host-captured prompt controls snapshot', async () => {
     const { AgentRuntime } = await import('./AgentRuntime.js');
     const agent = new AgentRuntime();
     const captured: PromptControls = { ...emptyControls(), sections: { context: { content: 'Captured context' } } };

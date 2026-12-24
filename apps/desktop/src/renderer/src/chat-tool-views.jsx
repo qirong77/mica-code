@@ -6,7 +6,7 @@ import { formatLogElapsed, toolCallText, toolDurationMs } from './chat-tool-disp
 /**
  * 「一个 mica 运行实例正在做什么」的那几行——思考、工具调用。
  *
- * 单独成文件是因为它有两个消费者：主对话的回合日志（`TurnLogDock`）与插件面板
+ * 单独成文件是因为它有两个消费者：主对话的回合日志（ChatView 的思考块与停靠区）与插件面板
  * （任何运行实例跑工具的样子都该和主对话一模一样）。调用方不能 import
  * `ChatView.jsx`（那是循环依赖），所以这些展示件必须抽出来，而不是各写一份。
  *

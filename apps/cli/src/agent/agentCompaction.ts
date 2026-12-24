@@ -321,7 +321,8 @@ export async function compactIdleSessionHistory(input: {
         ...snapshot, messages, displayUsage: rewrittenContextUsage(afterTokens, messages.length, snapshot.lastUsage),
         subagentUsageHistory: agent.getSubagentUsageHistory(),
       });
-      // 先清掉旧的过程回执，再让插件写这次压缩的回执：顺序反了会把刚写下的那条一起清掉。
+      // 先清掉旧的过程回执，再让插件写这次压缩的回执：回执靠 replace 替换上一次，
+      // 不在清场范围；两者合在同一次落盘里。
       input.pruneNotices?.();
       input.afterApply?.(summary);
       const conversationMessages = input.conversationMessages?.();

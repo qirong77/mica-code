@@ -616,9 +616,10 @@ export function rollbackFtsSchema(
 export type SchemaRollbackTarget = 11 | 12 | 13 | 14 | 15;
 
 /**
- * 将当前数据目录回滚到旧发布版本认识的 schema。每个 migration 的反向步骤只删除
- * schema_migrations 标记并保留额外表/列（旧版本可忽略，重升级时会复用）。必须按
- * 版本逐级回退，不能把 v16 直接交给只接受相邻版本的单个步骤。
+ * 将当前数据目录回滚到旧发布版本认识的 schema。v13–v16 的反向步骤只删除
+ * schema_migrations 标记并保留额外表/列（旧版本可忽略，重升级时会复用）；
+ * v11/12 还要恢复同步 FTS 触发器并排空队列表。必须按版本逐级回退，不能把
+ * v16 直接交给只接受相邻版本的单个步骤。
  */
 export function rollbackSchema(db: Database, targetVersion: SchemaRollbackTarget): { drained: number } {
   if (!Number.isInteger(targetVersion) || targetVersion < 11 || targetVersion > 15) {

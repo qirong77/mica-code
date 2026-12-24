@@ -128,8 +128,8 @@ export class TurnNoticeLog {
   /**
    * 撤掉旧的过程回执（见 `isProcessReceipt`），返回撤掉的条数。
    *
-   * 由压缩在真正落盘前调用：先清场，再由插件在 `afterApply` 里写下这次压缩的回执，
-   * 顺序反了会把刚写下的那条一起清掉。
+   * 由压缩在真正落盘前调用：先清场，再由插件在 `afterApply` 里写下这次压缩的回执。
+   * 回执靠 `replace` 替换上一次，不在清场范围；两者合在同一次落盘里。
    */
   dropProcessReceipts(): number {
     const before = this.entries.length;

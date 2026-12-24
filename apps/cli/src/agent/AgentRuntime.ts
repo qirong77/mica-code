@@ -180,7 +180,7 @@ type AgentRunOptions = {
   onRequestEnd?: (info: { outcome: 'completed' | 'error' | 'aborted'; attempts: number }) => void;
   maxTurns?: number;
   reservedRunId?: number;
-  /** Hosts may share one snapshot across whole-turn retry attempts. */
+  /** Hosts may pin one prompt-controls snapshot for the whole attempt. */
   promptControls?: PromptControls;
 };
 

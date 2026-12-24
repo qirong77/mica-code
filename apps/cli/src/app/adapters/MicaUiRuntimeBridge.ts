@@ -502,7 +502,8 @@ export class MicaUiRuntimeBridge {
     const session = this.sessionFor(agent);
     if (status.type === 'connecting' && !this.startedTurns.has(agent)) {
       // A managed turn has already reset its log on turn:started. Connecting
-      // can recur on a whole-turn retry, after its rollback snapshot is taken.
+      // also fires after every tool result; only reset when this turn has not
+      // started yet (a provider retry must keep the current log).
       this.toolLogFor(agent).resetTurn();
     }
     if (status.type === 'completed' || status.type === 'error' || status.type === 'idle') {
