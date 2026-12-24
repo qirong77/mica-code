@@ -15,6 +15,8 @@ import {
   visibleTreeEntries
 } from './files-explorer'
 
+const GIT_STATUS_NAMES = { added: 'Added', modified: 'Modified', deleted: 'Deleted' }
+
 export function FileNameInput({ edit, depth, onChange, onSubmit, onCancel }) {
   const inputRef = useRef(null)
   const rename = edit.action === 'rename'
@@ -88,6 +90,7 @@ function TreeRows(props) {
     selectedPath,
     focusPath,
     activePath,
+    dirtyPaths,
     dragPath,
     dropPath,
     siblingDrop,
@@ -124,6 +127,12 @@ function TreeRows(props) {
         const directory = node.type === 'directory'
         const relative = relativeToRoot(gitRoot, node.path)
         const fileStatus = !directory && relative ? gitDecorations.files.get(relative) : null
+        const dirty = !directory && dirtyPaths.has(node.path)
+        const state = [
+          dirty && 'Unsaved',
+          fileStatus && `Git ${GIT_STATUS_NAMES[fileStatus]}`,
+          node.ignored && 'Ignored by .gitignore'
+        ].filter(Boolean).join(', ')
         const decoration =
           fileStatus || (directory && relative ? gitDecorations.folders.get(relative) : null)
         const siblingOver = siblingDrop?.path === node.path ? siblingDrop.position : null
@@ -152,10 +161,11 @@ function TreeRows(props) {
                 tabIndex={node.path === focusPath ? 0 : -1}
                 aria-level={depth + 1}
                 aria-selected={selected}
+                aria-label={state ? `${node.name}, ${state}` : undefined}
                 aria-current={node.path === activePath ? 'true' : undefined}
                 aria-expanded={directory ? node.expanded : undefined}
                 draggable={!edit}
-                title={node.ignored ? `${node.path}（已被 .gitignore 忽略）` : node.path}
+                title={state ? `${node.path} (${state})` : node.path}
                 className={`flex h-[22px] w-full items-center rounded pr-1.5 text-left text-[13px] outline-none hover:bg-list-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${tone} ${dragPath === node.path ? 'opacity-40' : ''} ${dropPath === node.path ? 'ring-1 ring-inset ring-info/70 bg-info/10' : ''}`}
                 style={{ paddingLeft: TREE_ROW_INSET + depth * TREE_INDENT }}
                 onFocus={() => onSelect(node.path)}
@@ -204,6 +214,7 @@ function TreeRows(props) {
                   className={`grid size-4 shrink-0 place-items-center text-fg-muted transition-transform ${node.expanded ? 'rotate-90' : ''}`}
                 >
                   {directory && <IconChevronRight size={14} />}
+                  {dirty && <span aria-hidden="true" className="size-1.5 rounded-full bg-accent" />}
                 </span>
                 <FileSystemIcon
                   name={node.name}

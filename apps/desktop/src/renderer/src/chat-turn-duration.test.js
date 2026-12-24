@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { markTurnDuration, statusLineLastRun } from './ChatView'
+import { markTurnDuration, markTurnFiles, statusLineLastRun } from './ChatView'
 
 const user = (id, text, turnId) => ({ id, kind: 'message', role: 'user', text, done: true, turnId })
 const reply = (id, text, turnId, extra = {}) => ({
@@ -19,6 +19,18 @@ const tool = (id, turnId) => ({
   turnId
 })
 const notice = (id, text) => ({ id, kind: 'notice', role: 'notice', text, variant: 'info' })
+
+it('文件记录只挂本轮最后的已完成回复，失败、其它轮和未收到回执的操作不计', () => {
+  const write = (turnId, path, status = 'completed') => ({
+    kind: 'tool', turnId, tool: { tool: 'write_file', status, output: `写入成功: ${path}` }
+  })
+  const messages = [write('t0', 'other'), reply('first', '检查', 't1'), write('t1', 'a'),
+    write('t1', 'failed', 'error'), write('t1', 'b', 'running'), reply('last', '完成', 't1')]
+  const result = markTurnFiles(messages, 't1')
+  expect(result.at(-1).recordedFiles).toEqual([{ path: 'a', action: 'write' }])
+  expect(result[1]).toBe(messages[1])
+  expect(markTurnFiles(messages, null)).toBe(messages)
+})
 
 describe('markTurnDuration', () => {
   it('labels the last finished reply of the turn', () => {

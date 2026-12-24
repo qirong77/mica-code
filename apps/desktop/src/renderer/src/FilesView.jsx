@@ -55,7 +55,7 @@ import {
 } from './file-history'
 import { filePreviewKind, showsFilePreview } from './file-preview'
 import { ImageFilePreview } from './FilePreviewView'
-import { GitPanel, SearchPanel } from './FileSidePanels'
+import { GitPanel, SearchPanel, sourceControlNavigation } from './FileSidePanels'
 import { GitComparePanel } from './GitComparePanel'
 import { GitCompareWelcome, GitReviewTabs } from './GitReviewTabs'
 import { compareTitle } from './git-compare-model'
@@ -63,7 +63,7 @@ import { isFileReviewed, reviewCompareBase } from './git-review'
 import { useGitReview } from './useGitReview'
 import { planActivityBarClick } from './editor-activity-bar'
 import { FloatingMenu, MenuItem, MenuSeparator } from './FloatingMenu'
-import { buildGitDecorations, stagedCode, worktreeCode } from './git-decorations'
+import { buildGitDecorations } from './git-decorations'
 import { createCurrentLineBlameController, savedFilePath } from './git-blame-line'
 import './git-blame-line.css'
 import { useIsMobile, usePaneWidth } from './hooks'
@@ -2119,6 +2119,10 @@ export const FilesView = forwardRef(function FilesView(
   )
 
   const activeTab = tabs.find((tab) => tab.path === activePath)
+  const dirtyPaths = useMemo(
+    () => new Set(tabs.filter((tab) => tab.dirty && !tab.virtual).map((tab) => tab.path)),
+    [tabs]
+  )
   const activePreview = showsFilePreview(activeTab)
   // 虚拟文档（工具输出预览）不在工作区里，面包屑就是它自己的标题
   const breadcrumbs = !activeTab
@@ -2131,17 +2135,17 @@ export const FilesView = forwardRef(function FilesView(
   // 图谱是一整页：提交图要横向空间，挤在 260px 的侧栏里没有意义，所以它占满
   // 侧栏 + 编辑器两块，活动栏单独切换。
   const isGraph = activePanel === 'git-graph'
-  const sourceControlDiff = useMemo(() => {
-    if (gitSelectedFile?.cwd !== gitCwd || !gitSelectedFile) return null
-    const latest = gitRepository?.files?.find((file) => file.path === gitSelectedFile.path)
-    if (
-      latest &&
-      !(gitSelectedFile.section === 'staged' ? stagedCode(latest.code) : worktreeCode(latest.code))
-    )
-      return null
-    return latest ? { ...gitSelectedFile, ...latest } : null
+  const sourceControl = useMemo(() => {
+    if (gitSelectedFile?.cwd !== gitCwd) return {}
+    return sourceControlNavigation(gitRepository?.files, gitSelectedFile)
   }, [gitSelectedFile, gitCwd, gitRepository])
-  const selectedDiff = isGitTree ? review.current : sourceControlDiff
+  const navigation = isGitTree ? review : sourceControl
+  const selectedDiff = navigation.current
+  const navigateFile = (file) => {
+    if (!file) return
+    if (isGitTree) review.open(file)
+    else selectGitFile(file, selectedDiff.section)
+  }
   const showDiff = isGitPanel && gitPreview && !!selectedDiff
   // 徽标与资源管理器装饰始终是「工作区还没提交的改动」（与 VS Code 一致），
   // GIT TREE 面板则额外能看到分支上已经提交的改动。
@@ -2354,7 +2358,7 @@ export const FilesView = forwardRef(function FilesView(
             repository={gitRepository}
             loading={gitLoading}
             onRefresh={onRefreshGit}
-            selectedPath={gitSelectedFile && `${gitSelectedFile.section}:${gitSelectedFile.path}`}
+            selectedPath={selectedDiff && `${selectedDiff.section}:${selectedDiff.path}`}
             onSelectFile={(file, section) => {
               selectGitFile(file, section)
               setMobileTreeVisible(false)
@@ -2441,6 +2445,7 @@ export const FilesView = forwardRef(function FilesView(
             <div className="relative min-h-0 flex-1">
               <FileExplorerTree
                 tree={tree}
+                dirtyPaths={dirtyPaths}
                 selectedPath={selectedTreePath}
                 activePath={activePath}
                 edit={entryEdit}
@@ -2578,10 +2583,11 @@ export const FilesView = forwardRef(function FilesView(
                   isGitTree ? () => selectedDiff && review.close(selectedDiff.path) : closeGitDiff
                 }
                 onOpenFile={() => selectedDiff && openGitFile(selectedDiff)}
-                hasPreviousFile={isGitTree && !!review.previous}
-                hasNextFile={isGitTree && !!review.next}
-                onPreviousFile={() => review.previous && review.open(review.previous)}
-                onNextFile={() => review.next && review.open(review.next)}
+                previousFile={navigation.previous}
+                nextFile={navigation.next}
+                filePosition={navigation.position}
+                onPreviousFile={() => navigateFile(navigation.previous)}
+                onNextFile={() => navigateFile(navigation.next)}
                 reviewed={
                   isGitTree && !!selectedDiff && isFileReviewed(selectedDiff, review.reviewed)
                 }
@@ -2657,7 +2663,7 @@ export const FilesView = forwardRef(function FilesView(
               <div
                 key={tab.path}
                 data-path={tab.path}
-                title={tab.path}
+                title={tab.dirty ? `${tab.path} (unsaved)` : tab.path}
                 className={`group relative flex h-8 min-w-32 max-w-64 flex-[0_1_184px] items-center gap-2 border-r border-line px-2.5 text-[13px] ${
                   tab.path === activePath
                     ? 'bg-canvas text-fg-max'
@@ -2672,13 +2678,16 @@ export const FilesView = forwardRef(function FilesView(
                   aria-selected={tab.path === activePath}
                   aria-controls="file-editor-panel"
                   aria-label={`${tab.name}${tabNameCounts.get(tab.name) > 1 ? `，${parentName(tab.path)} 文件夹` : ''}${tab.dirty ? '，未保存' : ''}${tab.loading ? '，正在打开' : ''}${tab.saving ? '，正在保存' : ''}`}
-                  className="flex min-w-0 flex-1 items-center gap-2 self-stretch overflow-hidden text-left"
+                  className="flex min-w-0 flex-1 items-center gap-2 self-stretch overflow-hidden rounded-sm text-left focus-visible:outline-accent"
                   onClick={() => activateFile(tab.path)}
                   onKeyDown={(event) => handleTabKeyDown(event, tab.path)}
                 >
                   <FileIcon name={tab.name} className="size-4" />
                   <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
                     <span className="min-w-0 truncate">{tab.name}</span>
+                    {tab.dirty && (
+                      <span aria-hidden="true" className="size-1.5 shrink-0 self-center rounded-full bg-accent" />
+                    )}
                     {tabNameCounts.get(tab.name) > 1 && (
                       <span className="shrink truncate text-[9px] text-fg-dim">
                         {parentName(tab.path)}
@@ -2693,24 +2702,18 @@ export const FilesView = forwardRef(function FilesView(
                       aria-hidden="true"
                     />
                   )}
-                  {tab.dirty && !tab.loading && !tab.saving && (
-                    <span
-                      className="size-1.75 rounded-full bg-fg-soft group-hover:hidden group-focus-within:hidden"
-                      aria-hidden="true"
-                    />
-                  )}
                   {!tab.loading && !tab.saving && (
                     <ArcoAction
                       iconOnly
                       type="button"
                       tabIndex={tab.path === activePath ? 0 : -1}
-                      title={`关闭 ${tab.name}`}
+                      title={`Close ${tab.name}${tab.dirty ? ' (unsaved)' : ''}`}
                       aria-label={`关闭 ${tab.name}`}
                       className={`${
-                        tab.dirty || tab.path !== activePath
+                        tab.path !== activePath
                           ? isMobile
                             ? 'opacity-70'
-                            : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100'
+                            : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-70'
                           : ''
                       } absolute inset-0 grid place-items-center `}
                       onClick={(event) => {

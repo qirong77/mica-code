@@ -591,6 +591,21 @@ async function handleInvoke(req, res) {
       undefined,
       callerTags(channel, body.payload)
     )
+    // 文件回执只给完整工作区。共享历史与只读预览不附加本机路径，也不改缓存对象。
+    if (['chat:history', 'chat:history-page', 'chat:restore'].includes(channel) && remoteGate(req, '/') !== 'allow') {
+      const withoutFiles = (rows) => rows.map((row) => {
+        if (!row?.recordedFiles) return row
+        const visible = { ...row }
+        delete visible.recordedFiles
+        return visible
+      })
+      const page = channel === 'chat:restore' ? result?.page : result
+      if (Array.isArray(page)) return sendJson(res, 200, { ok: true, result: withoutFiles(page) })
+      if (Array.isArray(page?.rows)) {
+        const filtered = { ...page, rows: withoutFiles(page.rows) }
+        return sendJson(res, 200, { ok: true, result: channel === 'chat:restore' ? { ...result, page: filtered } : filtered })
+      }
+    }
     sendJson(res, 200, { ok: true, result })
   } catch (error) {
     sendJson(res, 200, { ok: false, error: errorMessage(error) })

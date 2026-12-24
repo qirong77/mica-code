@@ -36,7 +36,10 @@ export function Modal({
     else modalStack.splice(descendantIndex, 0, entry);
     const closeOnEscape = (event: KeyboardEvent) => {
       if (modalStack[modalStack.length - 1] !== entry) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
+        // 展开的下拉框先处理 Escape，避免连同编辑中的对话框一起关闭。
+        if (event.target instanceof HTMLElement && event.target.closest('[role="combobox"][aria-expanded="true"]')) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         closeRef.current();
@@ -67,7 +70,7 @@ export function Modal({
   }, [portal]);
 
   const content = (
-    <div ref={hostRef} className={portal ? 'mica-config-ui is-embed modal-portal' : 'modal-anchor'}>
+    <div ref={hostRef} data-tab-default="allow" className={portal ? 'mica-config-ui is-embed modal-portal' : 'modal-anchor'}>
       <ArcoModal
         visible
         title={title}

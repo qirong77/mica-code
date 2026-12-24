@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { appIcons } from '../icons.js';
 import { providerProtocolLabel } from '../labels.js';
 import {
@@ -30,6 +30,8 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
   const [fields, setFields] = useState<ProviderDraft>(() => newProviderDraft(draft));
   const [modelInput, setModelInput] = useState('');
   const [attempted, setAttempted] = useState(false);
+  const nameInput = useRef<ComponentRef<typeof Input>>(null);
+  const baseInput = useRef<ComponentRef<typeof Input>>(null);
   const AddIcon = appIcons.add;
 
   const existingIds = new Set(
@@ -62,7 +64,10 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
 
   function submit() {
     setAttempted(true);
-    if (invalid) return;
+    if (invalid) {
+      (errors.id ? nameInput : baseInput).current?.focus();
+      return;
+    }
     onSubmit({ ...fields, id, apiBase });
   }
 
@@ -71,6 +76,7 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
       <div className="dialog-form add-provider-form">
         <SettingRow label="名称" hint="会话里按这个名字引用" error={attempted ? errors.id : undefined}>
           <Input
+            ref={nameInput}
             error={Boolean(attempted && errors.id)}
             value={fields.id}
             spellCheck={false}
@@ -83,6 +89,7 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
 
         <SettingRow label="API Base" error={attempted ? errors.apiBase : undefined}>
           <Input
+            ref={baseInput}
             error={Boolean(attempted && errors.apiBase)}
             value={fields.apiBase}
             spellCheck={false}

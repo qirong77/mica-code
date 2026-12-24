@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 const source = readFileSync(new URL('./FilesView.jsx', import.meta.url), 'utf8')
 const openPathSource = source.slice(
   source.indexOf('  const openPath = useCallback('),
-  source.indexOf('  const saveActive = useCallback(')
+  source.indexOf('  const openDroppedPaths = useCallback(')
 )
 const editorOpenExpression = source.match(/const editorOpen = ([^\n]+)/)[1]
 

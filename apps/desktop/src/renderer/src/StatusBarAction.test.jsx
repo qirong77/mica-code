@@ -53,10 +53,11 @@ describe('StatusBarAction', () => {
     expect(click({ detail: 0, collapsed: false }).calls).toEqual(['open'])
   })
 
-  test('底栏按钮显式开启原生文字选择', () => {
+  test('底栏按钮保留原生文字选择，但悬停仍是手型', () => {
     const css = readFileSync(new URL('../assets/app.css', import.meta.url), 'utf8')
     expect(css).toMatch(/\.arco-btn\.statusbar-text-action \{[^}]*user-select: text;/)
-    expect(css).toMatch(/\.arco-btn\.statusbar-text-action \{[^}]*cursor: text;/)
+    expect(css).toMatch(/\.arco-btn\.statusbar-text-action \{[^}]*cursor: pointer;/)
+    expect(css).toMatch(/\.chat-workspace-toolbar \.arco-btn:not\(:disabled\) \{\s*cursor: pointer;/)
   })
 
   test('选择器归还焦点时沿用工具栏悬停底色，高对比度模式保留系统焦点提示', () => {

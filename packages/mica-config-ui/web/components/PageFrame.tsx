@@ -30,7 +30,7 @@ export function PageFrame({ title, description, path, actions, children, immersi
         <div className="page-head-copy">
           {/* 标题与位置行同排：位置是标题的注脚，不是独立一行。 */}
           <div className="page-head-title">
-            <h1>{title}</h1>
+            <h1 tabIndex={-1}>{title}</h1>
             {path ? (
               typeof path === 'string' ? (
                 <PagePath value={path} />

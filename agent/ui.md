@@ -52,7 +52,8 @@
 - 插件声明 live `status` 时，详情页把第一行作为右上角状态标签并每秒刷新；单行状态不再重复画底部「运行状态」组。自动连接动作用 `onSave`，不再占设置页底部操作区。
 - 所有页面不设保存按钮：`useAutoSave`（400ms 防抖、串行写盘、卸载补发）；校验不过不写盘。
 - 新建/删除/放弃用 `DialogHost` 的 confirmDialog / promptDialog。
-- 共享 Modal 的 inline / body Portal 都保留 Arco 的 focusLock 与 autoFocus，不叠加 DOM-only Tab 陷阱、不延迟强抢关闭按钮；最上层弹窗卸载后待焦点锁注销再恢复 opener，输入框 autofocus 不被覆盖。桌面端整个渲染层的 Tab 焦点遍历被 `tab-key-guard.js` 关掉（见 `agent/desktop.md`），所以弹窗里按 Tab 不切控件、focusLock 的环绕也不再是用户路径；配置页 Web 端不受影响，仍照 Arco 的行为。
+- 共享 Modal 的 inline / body Portal 都保留 Arco 的 focusLock 与 autoFocus，不叠加 DOM-only Tab 陷阱、不延迟强抢关闭按钮；最上层弹窗卸载后待焦点锁注销再恢复 opener，输入框 autofocus 不被覆盖。设置页与共享弹窗通过 `data-tab-default="allow"` 保留 Tab 遍历，输入法组字时不提交或关闭。
+- `SettingsSearch` 按宿主可见入口搜索固定的中英文关键词。`settingsSearch.ts` 只索引设置入口，匹配结果定位到 `data-setting`、能力页签或页头。待异步表单挂载后聚焦并高亮，用户开始新操作即停止等待。外观页悬停预览配色，选择时才切换主题。
 - 配置页产物由用户决定何时生成：明确要求构建时跑 `bun run build:config-web` 并更新 `generatedStaticAssets.ts`；日常源码改动不自动构建或重启。
 - 样式限定 `.mica-config-ui`；桌面 app.css 与配置页共用 Darcula 暗色 token；页面级 html/body 高度链归宿主。
 
@@ -127,5 +128,6 @@
 - safe-area 处理；表单字号至少 16px（Monaco 除外）。
 - 输入框上方按钮的选择弹层（`QuickPickDialog`：运行电脑 / 项目目录 / Git 分支 / 补全）在移动端收成底部面板：不用锚点定位，portal 到 body，按 `--vvh` / `--vvh-top` 贴在键盘上沿，按 `data-mobile` 放大输入框与触控行高到 44px、标题栏带关闭按钮，桌面端的 `quick-pick-anchor` 仍只服务鼠标/桌面布局。
 - 根高度取 visual viewport / innerHeight / clientHeight 中明显更小的信号，保持 `--vvh-top` 补偿。
+- `sheet-drag.js` 只从手机模型或快捷选择面板标题起手，向下拖过 64px 松开关闭，列表滚动、输入框和按钮不接管。
 - `TerminalKeyBar` 经 `term.input()`；xterm 使用 DOM 渲染器，字号/颜色走 options。
 - xterm 软键盘补发仅覆盖空格与 A–Z，须 preventDefault；上游 #5614 仍处于 closed（未合并）状态，`@xterm/xterm` 6.0.0 仍会丢这些 input，删除前必须在真机复验。

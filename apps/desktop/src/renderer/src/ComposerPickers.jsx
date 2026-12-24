@@ -11,6 +11,7 @@ import {
 } from '@tabler/icons-react'
 import { ArcoAction, Input, MenuItem, MenuList, PluginIcon, Select } from '@mica-config-ui/web'
 import { highlightedModelId, modelTriggerLabel, resolveEffortPanel } from './chat-model-identity'
+import { beginSheetDrag } from './sheet-drag'
 
 const EFFORT_LABELS = {
   none: '不请求推理', minimal: '最少推理', low: '轻量推理', medium: '默认推理',
@@ -371,11 +372,10 @@ export function ComposerModelPicker({
     }
   }
 
-  // 模型与推理强度合并成一枚触发器：`openai/gpt-6.2-sol_medium`。模型没有档位
-  // （状态行那套判定给的是「—」）时只写模型 id，别缀一个假档位上去。
+  // 模型名可截断，档位在右侧独立保留。没有档位的模型不显示分隔符。
   const effortLabel = effort && effort !== '—' ? effort : ''
   const modelLabel = modelTriggerLabel(value)
-  const label = modelLabel && effortLabel ? `${modelLabel}_${effortLabel}` : modelLabel
+  const label = [modelLabel, effortLabel].filter(Boolean).join(' · ')
   const compactLabel = [modelShortName(modelLabel), effortLabel].filter(Boolean).join(' · ')
   return (
     <div className="composer-picker composer-model-picker" data-no-chat-focus>
@@ -398,7 +398,14 @@ export function ComposerModelPicker({
           if (!isMobile) requestAnimationFrame(() => searchRef.current?.focus())
         }}
       >
-        <span className="composer-picker-trigger-label">{isMobile ? compactLabel || '选择模型' : label}</span>
+        <span className="composer-picker-trigger-label">
+          {isMobile ? compactLabel || '选择模型' : modelLabel || '选择模型'}
+        </span>
+        {!isMobile && modelLabel && effortLabel && (
+          <span className="composer-model-effort" title={EFFORT_LABELS[effortLabel] || effortLabel}>
+            {effortLabel}
+          </span>
+        )}
         {isMobile && <IconChevronDown size={14} aria-hidden="true" />}
       </ArcoAction>
       {open &&
@@ -419,7 +426,7 @@ export function ComposerModelPicker({
             }}
           >
             {isMobile && (
-              <header className="composer-model-panel-header">
+              <header className="composer-model-panel-header" onPointerDown={(event) => beginSheetDrag(event, () => onVisibleChange(false))}>
                 选择模型与推理强度
                 <ArcoAction iconOnly aria-label="关闭模型选择" onClick={() => onVisibleChange(false)}>
                   <IconX size={18} />

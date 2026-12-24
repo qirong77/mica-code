@@ -39,6 +39,7 @@ export function SessionTabs<Key extends string>({
         <ArcoAction
           key={key}
           role="tab"
+          data-tab-key={key}
           id={panelId ? `${panelId}-${key}` : undefined}
           aria-controls={panelId}
           aria-selected={value === key}

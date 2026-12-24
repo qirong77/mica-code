@@ -313,7 +313,7 @@ function PluginCatalog({
             <div className="plugin-catalog-summary">
               {plugins.length} 个插件 · {enabledCount} 个已启用
             </div>
-            <label className="plugin-catalog-filter">
+            <label className="plugin-catalog-filter" data-setting="plugins">
               <SearchIcon size={14} aria-hidden="true" />
               <Input
                 value={filter}

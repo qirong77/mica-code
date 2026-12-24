@@ -53,6 +53,42 @@ function closingFence(line, fence) {
   return null
 }
 
+/** 只为最后一个还没结束的块补排版，存档、查找、引用与复制都保留原始内容。 */
+export function streamingTail(chunk) {
+  // 超长代码或日志交给原解析器，避免每帧扫描大段已经输出的内容。
+  if (!chunk || chunk.length > 8192) return chunk
+  const lines = chunk.split('\n')
+  let fence = null
+  for (const line of lines) {
+    if (fence) fence = closingFence(line, fence)
+    else {
+      const marker = line.match(FENCE_OPEN)?.[1]
+      if (marker) fence = { marker: marker[0], length: marker.length }
+    }
+  }
+  const tail = lines.at(-1)
+  if (fence || INDENTED.test(tail) || FENCE_OPEN.test(tail)) return chunk
+  const head = chunk.slice(0, chunk.length - tail.length)
+  // 仅在看见分隔行开头且还没组成完整表格时，暂不显示尚未解析的竖线。
+  const previous = lines.at(-2)
+  if (previous && /^\s*\|.+\|.+\|\s*$/.test(previous) && /^\s*\|\s*:?-[- :|]*$/.test(tail)) {
+    const cells = (line) => line.trim().replace(/^\||\|$/g, '').split('|')
+    const rule = cells(tail)
+    if (cells(previous).length !== rule.length || !rule.every((cell) => /^\s*:?-+:?\s*$/.test(cell))) {
+      return head.slice(0, -previous.length - 1)
+    }
+  }
+  // 不把半个链接变成可点击的错误目标。反斜杠、行内代码与复杂嵌套交给 Markdown 自己处理。
+  if (tail.includes('\\') || tail.includes('`')) return chunk
+  const line = tail.replace(/!?\[([^[\]]+)\]\([^()]*$/, '$1')
+  const pairs = line.split('**')
+  if (pairs.length % 2 || line.includes('***')) return head + line
+  const last = pairs.at(-1)
+  if (!last) return head + line.slice(0, -2)
+  if (/^\s|\*$/.test(last)) return head + line
+  return head + line.trimEnd() + '**' + line.slice(line.trimEnd().length)
+}
+
 export function splitMarkdownChunks(source) {
   const text = typeof source === 'string' ? source : ''
   if (!text) return ['']

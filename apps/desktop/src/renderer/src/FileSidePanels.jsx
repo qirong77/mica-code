@@ -453,6 +453,7 @@ function GitFileRow({
       <button
         type="button"
         title={file.path}
+        aria-current={selected ? 'true' : undefined}
         onClick={() => onSelect(file, section)}
         className="flex min-w-0 flex-1 items-center text-left"
       >
@@ -496,6 +497,25 @@ function GitFileRow({
   )
 }
 
+function filesForSection(files, section) {
+  const codeFor = section === 'staged' ? stagedCode : worktreeCode
+  return files.filter((file) => codeFor(file.code))
+}
+
+// 同一路径可能同时有暂存和未暂存更改，翻页只在当前组内按列表顺序走。
+export function sourceControlNavigation(files, selected) {
+  if (!files || !selected) return {}
+  const group = filesForSection(files, selected.section)
+  const index = group.findIndex((file) => file.path === selected.path)
+  if (index < 0) return {}
+  return {
+    current: { ...selected, ...group[index] },
+    previous: group[index - 1],
+    next: group[index + 1],
+    position: `${index + 1} / ${group.length}`
+  }
+}
+
 /** Source control owns index/worktree actions; branch comparison has its own panel. */
 export function GitPanel({
   cwd,
@@ -510,10 +530,14 @@ export function GitPanel({
   onDiscard
 }) {
   const [collapsed, setCollapsed] = useState(() => new Set())
+  const listRef = useRef(null)
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [selectedPath])
   const files = repository?.files || []
   const sections = [
-    { key: 'staged', label: '暂存的更改', files: files.filter((file) => stagedCode(file.code)) },
-    { key: 'changes', label: '更改', files: files.filter((file) => worktreeCode(file.code)) }
+    { key: 'staged', label: 'Staged changes', files: filesForSection(files, 'staged') },
+    { key: 'changes', label: 'Changes', files: filesForSection(files, 'changes') }
   ]
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -531,7 +555,7 @@ export function GitPanel({
           <IconRefresh size={15} />
         </ArcoAction>
       </header>
-      <div className="min-h-0 flex-1 overflow-auto px-1.5 pb-3">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-auto px-1.5 pb-3">
         {!repository && (
           <div className="px-3 py-4 text-[13px] text-fg-muted">
             {loading

@@ -339,6 +339,7 @@ export function CollapsiblePanel({ title, subtitle, meta, children, defaultOpen 
 }
 
 type SettingsGroupProps = {
+  settingId?: string;
   title: ReactNode;
   /** 一句话说明这一组管什么；不要写成段落，页面上没有地方放长文。 */
   description?: ReactNode;
@@ -352,10 +353,10 @@ type SettingsGroupProps = {
  * 分组之间靠留白和这一层描边区分，组内每一行只画一条分隔线。以前每个字段都是一张独立
  * 卡片，字段一多页面就变成一堆等高方块：既读不出哪些属于同一件事，也看不出谁是重点。
  */
-export function SettingsGroup({ title, description, actions, children }: SettingsGroupProps) {
+export function SettingsGroup({ title, description, actions, children, settingId }: SettingsGroupProps) {
   return (
     <section className="settings-group">
-      <header className="settings-group-head">
+      <header className="settings-group-head" data-setting={settingId} tabIndex={settingId ? -1 : undefined}>
         <div className="settings-group-copy">
           <h2>{title}</h2>
           {description ? <p>{description}</p> : null}
@@ -368,6 +369,7 @@ export function SettingsGroup({ title, description, actions, children }: Setting
 }
 
 type SettingRowProps = {
+  settingId?: string;
   label: ReactNode;
   /** 控件下方的补充说明，只在真的能解释「填什么」时用。 */
   hint?: ReactNode;
@@ -385,10 +387,14 @@ type SettingRowProps = {
  * 说明放在控件下方而不是标签下方：标签列只有 150px 宽，一句说明在那里会折成三行，
  * 行高被撑开、标签也失去对齐；放到控件下方就能用整行宽度，读起来是「这个输入框的注解」。
  */
-export function SettingRow({ label, hint, htmlFor, error, wide = false, children }: SettingRowProps) {
+export function SettingRow({ label, hint, htmlFor, error, wide = false, children, settingId }: SettingRowProps) {
   const LabelTag = htmlFor ? 'label' : 'span';
   return (
-    <div className={`setting-row${wide ? ' is-wide' : ''}`}>
+    <div
+      className={`setting-row${wide ? ' is-wide' : ''}`}
+      data-setting={settingId ?? htmlFor}
+      tabIndex={settingId || htmlFor ? -1 : undefined}
+    >
       <div className="setting-row-label">
         <LabelTag className="setting-row-name" {...(htmlFor ? { htmlFor } : {})}>
           {label}

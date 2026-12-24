@@ -238,6 +238,45 @@ button.session-tree-row {
   min-height: 34px;
 }
 
+.session-activity-filters:not(:empty) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 4px 0 1px;
+}
+
+.session-activity-filters button {
+  --state-ink: var(--color-info);
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--color-fg-soft);
+  border-radius: 6px;
+  transition: background-color var(--motion-fast);
+}
+.session-activity-filters [data-status='error'] { --state-ink: var(--color-danger); }
+.session-activity-filters [data-status='running'] { --state-ink: var(--color-success); }
+.session-activity-filters [data-status='awaiting'] { --state-ink: var(--color-ask); }
+.session-activity-filters button::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--state-ink);
+}
+.session-activity-filters span { font-variant-numeric: tabular-nums; font-weight: 600; }
+.session-activity-filters button:hover { background: var(--color-overlay); }
+.session-activity-filters button[aria-pressed='true'] {
+  color: var(--color-fg-strong);
+  background: color-mix(in srgb, var(--state-ink) 15%, transparent);
+}
+@media (pointer: coarse) {
+  .session-activity-filters button { min-height: 40px; padding-inline: 9px; }
+}
+
 .session-filter-time-tags {
   display: grid;
   grid-auto-flow: column;

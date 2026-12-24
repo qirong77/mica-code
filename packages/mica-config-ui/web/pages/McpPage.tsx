@@ -6,6 +6,7 @@ import { McpServerCard } from '../components/McpServerCard.js';
 import { PageFrame } from '../components/PageFrame.js';
 import { Alert, Button, SaveStatus, SettingsGroup } from '../components/Ui.js';
 import { appIcons } from '../icons.js';
+import type { SettingResult } from '../settingsSearch.js';
 import {
   addMcpServerEntry,
   mcpIssueMap,
@@ -31,7 +32,7 @@ import type { ConfigWebMcpDetails } from '../../src/shared/types.js';
  * 没有保存按钮：改动停下就整份写盘。校验不过（名称空 / 命令或地址空 / JSON 还没写完）时
  * 先不写，页面上照旧提示哪张卡片的哪个字段要修。
  */
-export function McpPage() {
+export function McpPage({ jump }: { jump?: SettingResult | null } = {}) {
   const [details, setDetails] = useState<ConfigWebMcpDetails | null>(null);
   const [entries, setEntries] = useState<McpServerEntry[] | null>(null);
   const [savedJson, setSavedJson] = useState('');
@@ -46,6 +47,10 @@ export function McpPage() {
   const RefreshIcon = appIcons.refresh;
   const AddIcon = appIcons.add;
   const JsonIcon = appIcons.config;
+
+  useEffect(() => {
+    if (jump && !jsonError) setJsonMode(false);
+  }, [jump]);
 
   const issues = useMemo(() => (entries ? validateMcpServersDraft(entries) : []), [entries]);
   const errors = useMemo(() => mcpIssueMap(issues), [issues]);
@@ -198,7 +203,11 @@ export function McpPage() {
       <div className={`config-page${jsonMode ? ' is-json' : ''}`}>
         {error ? <Alert message={error} /> : null}
         {autoSave.error ? <Alert message={autoSave.error} /> : null}
-        {jsonError ? <Alert message={`JSON 无法解析，改好之前不会写盘：${jsonError}`} /> : null}
+        {jsonError ? (
+          <div data-setting-error tabIndex={-1}>
+            <Alert message={`JSON 无法解析，改好之前不会写盘：${jsonError}`} />
+          </div>
+        ) : null}
         {issues.length > 0 ? <Alert message={`还有 ${issues.length} 处需要修正：${issues[0].message}`} /> : null}
         {loading && !entries ? (
           <div className="page-loading">正在加载 MCP 配置…</div>
@@ -211,6 +220,7 @@ export function McpPage() {
         ) : entries ? (
           <div className="config-page-body">
             <SettingsGroup
+              settingId="mcp-servers"
               title="MCP server"
               description={
                 entries.length > 0

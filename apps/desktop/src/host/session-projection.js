@@ -1,6 +1,52 @@
 import { contextUsageMeta } from '../../../../packages/mica-context/contextUsage.js'
 import { applyTurnDurations } from './chat-turn-durations.js'
 import { isSystemEventText } from '@packages/mica-common/systemEvent.js'
+import { recordFileReceipt } from '../turn-files.js'
+
+// 用户行与 provider 共用发送时刻。只有唯一的时刻及该轮最后一段文本都吻合时才挂回执。
+// 云端轻量历史没有 provider 消息，沿用原先的读取，不为文件卡请求整份历史。
+function attachFileReceipts(history, messages) {
+  if (!Array.isArray(messages) || !messages.length) return
+  const replies = new Map()
+  let sentAt
+  const seen = new Set()
+  for (const row of history) {
+    if (row.role === 'user') {
+      sentAt = row.sentAt
+      if (seen.has(sentAt)) {
+        replies.delete(sentAt)
+        sentAt = undefined
+      }
+      seen.add(row.sentAt)
+    } else if (sentAt && row.role === 'assistant') replies.set(sentAt, row)
+  }
+  let reply
+  let matched = false
+  const files = new Map()
+  const flush = () => {
+    if (reply && matched && files.size) {
+      reply.recordedFiles = Array.from(files, ([path, action]) => ({ path, action }))
+    }
+    files.clear()
+    matched = false
+  }
+  for (const message of messages) {
+    if (message?.role === 'user') {
+      flush()
+      reply = replies.get(message.timestamp)
+    } else if (reply && message?.role === 'toolResult' && !message.isError && !message.is_error) {
+      if (message.toolName !== 'write_file' && message.toolName !== 'apply_patch') continue
+      const content = message.content
+      const output = Array.isArray(content) ? content.find((part) => part?.type === 'text')?.text : content
+      recordFileReceipt(files, message.toolName, output)
+      matched = false
+    } else if (reply && files.size && message?.role === 'assistant' && Array.isArray(message.content)) {
+      const text = message.content.filter((part) => part?.type === 'text').map((part) => part.text).join('')
+      if (text) matched = text === reply.text
+    }
+  }
+  flush()
+}
 
 export function unavailableSession(error) {
   const missing = error?.code === 'ENOENT'
@@ -50,6 +96,7 @@ export function projectSession(raw) {
   }
   // 每轮耗时来自已落盘的 `turnTimings`，只挂在本轮最后一条有完成时刻的正文行上。
   history = applyTurnDurations(history, snapshot?.turnTimings)
+  attachFileReceipts(history, snapshot.messages)
   for (const [thinking, active] of [
     [snapshot?.interruptedThinking, false],
     [snapshot?.activeThinking, true]

@@ -3,6 +3,7 @@ import { ArcoAction } from '@mica-config-ui/web'
 import { IconX } from '@tabler/icons-react'
 import { CHAT_MOBILE_QUERY, useIsMobile } from './hooks'
 import { useQuickPickAnchor, useQuickPickCaretAnchor } from './quick-pick-anchor'
+import { beginSheetDrag } from './sheet-drag'
 
 /** Completion stays non-modal so typing continues in the composer. */
 export function QuickPickDialog({
@@ -34,7 +35,10 @@ export function QuickPickDialog({
       className={`quick-pick-dialog mica-picker-surface ${className}`.trim()}
       style={{ ...position, ...style }}
     >
-      <header className="quick-pick-heading">
+      <header
+        className="quick-pick-heading"
+        onPointerDown={sheet ? (event) => beginSheetDrag(event, onMobileClose || onBackdrop) : undefined}
+      >
         <span className="quick-pick-title">{icon}{title}</span>
         {headerExtra}
         {sheet && (onBackdrop || onMobileClose) ? (

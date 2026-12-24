@@ -23,6 +23,7 @@ import {
 } from '../capabilityDrafts.js';
 import { useAutoSave } from '../useAutoSave.js';
 import { appIcons } from '../icons.js';
+import type { SettingResult } from '../settingsSearch.js';
 import type {
   ConfigWebCapabilitiesRuntime,
   ConfigWebCapabilityDefaults,
@@ -38,13 +39,22 @@ const TABS = (['prompts', 'tools', 'skills', 'mcpServers'] as const).map((key) =
 const EMPTY: Draft = { disabledSkills: [], disabledTools: [], disabledMcpServers: [] };
 
 /** 默认配置与当前会话共用页面，真实目录始终由会话宿主提供。 */
-export function CapabilitiesPage({ runtime }: { runtime?: ConfigWebCapabilitiesRuntime }) {
+export function CapabilitiesPage({
+  runtime,
+  jump,
+}: {
+  runtime?: ConfigWebCapabilitiesRuntime;
+  jump?: SettingResult | null;
+}) {
   const [details, setDetails] = useState<ConfigWebCapabilityDefaults | null>(null);
   const [live, setLive] = useState<ConfigWebRuntimeCapabilities | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const draftsRef = useRef(draft);
   const [controls, setControls] = useState<PromptControls | null>(null);
-  const [tab, setTab] = useState<Tab>('prompts');
+  const [tab, setTab] = useState<Tab>(jump?.tab ?? 'prompts');
+  useEffect(() => {
+    if (jump?.tab) setTab(jump.tab);
+  }, [jump]);
   const [detail, setDetail] = useState<Item | null>(null);
   const [promptFocusId, setPromptFocusId] = useState('');
   const [loading, setLoading] = useState(true);

@@ -1,4 +1,6 @@
 import type { ConfigWebSection } from '../../src/shared/types.js';
+import { SettingsSearch } from './SettingsSearch.js';
+import type { SettingResult } from '../settingsSearch.js';
 import { appIcons } from '../icons.js';
 import { hasConfigWebThemeHost } from '../theme.js';
 // 品牌标志全仓库只有一份（apps/desktop/resources/icon.svg），这里直接引用，不要另存副本。
@@ -60,7 +62,7 @@ function sidebarGroups(statsAvailable: boolean): SidebarGroup[] {
 
 type SidebarProps = {
   section: ConfigWebAppSection;
-  onChange(section: ConfigWebAppSection): void;
+  onChange(section: ConfigWebAppSection, result?: SettingResult): void;
   /**
    * 回到应用（桌面端把配置页当整页打开时由宿主提供）。
    *
@@ -74,13 +76,7 @@ type SidebarProps = {
   statsAvailable?: boolean;
 };
 
-export function Sidebar({
-  section,
-  onChange,
-  onClose,
-  closeLabel = '返回应用',
-  statsAvailable = false,
-}: SidebarProps) {
+export function Sidebar({ section, onChange, onClose, closeLabel = '返回应用', statsAvailable = false }: SidebarProps) {
   const BackIcon = appIcons.chevronLeft;
   // 宿主拿不到数据的整组直接不渲染，不留一个只有标题的空组。
   const visibleGroups = sidebarGroups(statsAvailable)
@@ -98,36 +94,36 @@ export function Sidebar({
         <MicaMark />
         <div className="brand">Mica</div>
       </div>
-      <nav className="nav-menu">
-        {visibleGroups.map((group) => (
-          <div
-            key={group.key}
-            className="nav-group"
-            role="group"
-            aria-labelledby={group.label ? `nav-group-${group.key}` : undefined}
-          >
-            {group.label ? (
-              <div className="nav-group-label" id={`nav-group-${group.key}`}>
-                {group.label}
-              </div>
-            ) : null}
-            {group.items.map((item) => (
-              <SidebarItem
-                key={item.key}
-                currentSection={section}
-                section={item.key}
-                label={item.label}
-                onChange={onChange}
-              />
-            ))}
-          </div>
-        ))}
-      </nav>
-      {/* 底部固定提示：这一页没有保存按钮，先把这件事说在前面（各页都是改动停下就写盘）。 */}
-      <div className="sidebar-foot">
-        <span className="sidebar-foot-dot" aria-hidden="true" />
-        <span>改动会自动保存</span>
-      </div>
+      <SettingsSearch
+        entries={visibleGroups.flatMap((group) => group.items)}
+        onSelect={(result) => onChange(result.section, result)}
+      >
+        <nav className="nav-menu" aria-label="Settings">
+          {visibleGroups.map((group) => (
+            <div
+              key={group.key}
+              className="nav-group"
+              role="group"
+              aria-labelledby={group.label ? `nav-group-${group.key}` : undefined}
+            >
+              {group.label ? (
+                <div className="nav-group-label" id={`nav-group-${group.key}`}>
+                  {group.label}
+                </div>
+              ) : null}
+              {group.items.map((item) => (
+                <SidebarItem
+                  key={item.key}
+                  currentSection={section}
+                  section={item.key}
+                  label={item.label}
+                  onChange={onChange}
+                />
+              ))}
+            </div>
+          ))}
+        </nav>
+      </SettingsSearch>
     </aside>
   );
 }
@@ -150,7 +146,12 @@ function SidebarItem({
   const Icon = appIcons[section];
   const active = currentSection === section;
   return (
-    <button className={`nav-item ${active ? 'nav-item-active' : ''}`} type="button" onClick={() => onChange(section)}>
+    <button
+      className={`nav-item ${active ? 'nav-item-active' : ''}`}
+      type="button"
+      aria-current={active ? 'page' : undefined}
+      onClick={() => onChange(section)}
+    >
       <span className="nav-icon">
         <Icon size={14} strokeWidth={2} />
       </span>

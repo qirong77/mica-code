@@ -71,12 +71,13 @@ describe('model picker', () => {
     expect(source).toContain('composer-picker-empty')
   })
 
-  test('触发器把模型与档位合在一起显示为 `模型_档位`', () => {
+  test('同一触发器里模型和档位分层，辅助名称含完整文本', () => {
     const markup = render({ effort: 'medium' })
-    expect(markup).toContain('us-codexgo/gpt-6-sol_medium')
+    expect(markup).toContain('us-codexgo/gpt-6-sol · medium')
+    expect(markup).toContain('composer-model-effort')
     // 模型没有档位（`—`）时不缀假档位。
-    expect(render({ effort: '—' })).not.toContain('_—')
-    expect(render({ effort: null })).not.toContain('gpt-6-sol_')
+    expect(render({ effort: '—' })).not.toContain('composer-model-effort')
+    expect(render({ effort: null })).not.toContain('composer-model-effort')
     // 推理强度只在面板右栏里改，不再有第二枚选择器。
     expect(source).not.toContain('export function ComposerEffortPicker')
     expect(source).toContain('onSelectEffort')

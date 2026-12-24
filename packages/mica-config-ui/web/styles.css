@@ -504,6 +504,66 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-weight: 600;
   }
 
+  .settings-search {
+    flex: none;
+    min-width: 0;
+  }
+
+  .settings-search .arco-input-group-prefix {
+    display: inline-flex;
+    color: var(--text-soft);
+  }
+
+  .settings-results {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .settings-result-list {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .settings-result-status,
+  .settings-result-hint,
+  .settings-result-section {
+    font-size: var(--text-aux);
+    color: var(--text-soft);
+  }
+
+  .settings-result-status,
+  .settings-result-hint {
+    padding: 4px 10px;
+  }
+
+  .nav-item.settings-result {
+    grid-template-columns: 14px minmax(0, 1fr) auto;
+    width: 100%;
+    min-height: 32px;
+  }
+
+  .settings-result[aria-selected='true'] {
+    background: var(--panel-hover);
+  }
+
+  .settings-result[aria-selected='true'] svg {
+    color: var(--accent);
+  }
+
+  .content-shell [data-setting-highlight] {
+    background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: var(--radius-md);
+    outline-offset: -2px;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .content-shell :is([data-setting], [data-setting-error], .page-head h1) {
+      transition: background-color 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 200ms ease;
+    }
+  }
+
   /* 侧栏底部的常驻提示：与导航列表分开（margin-top: auto），滚到哪一行都看得见。 */
   .sidebar-foot {
     display: flex;
@@ -585,7 +645,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .page-description {
     margin: 0;
     max-width: 82ch;
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-size: var(--text-aux);
     line-height: 1.5;
   }
@@ -817,7 +877,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .settings-group-copy p {
     margin: 0;
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-size: var(--text-aux);
     line-height: 1.5;
   }
@@ -856,7 +916,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
       gap: 6px;
     }
 
-    .setting-row-label {
+    .setting-row .setting-row-label {
       padding-top: 0;
     }
   }
@@ -894,10 +954,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     color: var(--text-soft);
     font-size: var(--text-aux);
     line-height: 1.6;
+    overflow-wrap: anywhere;
   }
 
   .setting-row-control {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 5px;
     min-width: 0;
   }
@@ -919,19 +981,19 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .theme-card-grid {
     display: grid;
     /* 卡片数随主题数增长（跟随系统 + 6 个主题），固定三列会挤成两行半；按宽度自动排。 */
-    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
     gap: 10px;
-    max-width: 720px;
   }
 
   .theme-card {
     display: grid;
+    align-content: start;
     gap: 9px;
     min-width: 0;
     padding: 9px;
     /* 基础态与其它卡片同表面；透明边框只给选中态的 accent 描边留位置。 */
     border: 1px solid transparent;
-    border-radius: var(--card-radius);
+    border-radius: var(--radius-lg);
     background: var(--card-bg);
     color: var(--text);
     cursor: pointer;
@@ -939,6 +1001,11 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     transition:
       border-color 120ms ease,
       background 120ms ease;
+  }
+
+  .theme-card:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
 
   .theme-card:hover {
@@ -1101,16 +1168,31 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   .theme-card-desc {
-    color: var(--text-faint);
+    color: var(--text-soft);
     font-size: 11.5px;
     line-height: 1.45;
   }
 
-  /* 页面窄时改单列：三张带预览的卡并排会把预览压成一条缝。 */
-  @container page (max-width: 620px) {
-    .theme-card-grid {
+  @container page (max-width: 420px) {
+    .theme-card {
+      grid-template-columns: minmax(76px, 32%) minmax(0, 1fr);
+      align-items: center;
+      padding: 6px;
+    }
+
+    .theme-card-split .theme-preview {
       grid-template-columns: minmax(0, 1fr);
-      max-width: none;
+    }
+
+    .theme-card-split .theme-preview-rail {
+      display: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .theme-card,
+    .nav-item {
+      transition: none;
     }
   }
 
@@ -2092,7 +2174,23 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
       border-bottom: 1px solid var(--line);
     }
 
-    /* 窄屏只留返回、品牌与页签。 */
+    .settings-search {
+      grid-column: 3;
+      grid-row: 1;
+      justify-self: end;
+      max-width: 320px;
+    }
+
+    .nav-menu,
+    .settings-results {
+      grid-column: 1 / -1;
+      max-height: 30dvh;
+    }
+
+    .nav-menu .nav-item {
+      grid-template-columns: 14px auto;
+    }
+
     .sidebar-foot {
       display: none;
     }
@@ -2174,9 +2272,20 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   @media (max-width: 720px) {
-    .content-shell,
+    .content-shell {
+      padding: 12px;
+    }
+
     .sidebar {
-      padding: 16px;
+      padding: 8px;
+    }
+
+    .sidebar:has(.sidebar-back) .brand-block {
+      display: none;
+    }
+
+    .settings-result {
+      padding-block: 6px;
     }
 
     .page-head,

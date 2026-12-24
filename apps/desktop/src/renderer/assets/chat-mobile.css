@@ -129,6 +129,18 @@
   font-size: 23px;
 }
 
+.main-chat.is-mobile .chat-start .chat-composer-dock { display: flex; flex-direction: column; }
+.main-chat.is-mobile .chat-start-suggestions { order: -1; }
+.main-chat.is-mobile .chat-start-actions [role='group'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-block: 0 12px;
+}
+.main-chat.is-mobile .chat-start-action.arco-btn { height: 44px; }
+@container chat-pane (max-height: 600px) {
+  .main-chat.is-mobile :is(.chat-start-actions, .chat-start-title img) { display: none; }
+}
+
 .main-chat.is-mobile .chat-conversation-layout > .chat-bottom-dock {
   padding-block: 2px max(8px, env(safe-area-inset-bottom));
   max-height: calc(100% - min(16%, 96px));
@@ -276,7 +288,7 @@
 }
 
 .main-chat.is-mobile .chat-composer-actions {
-  --chat-control-height: 36px;
+  --chat-control-height: 44px;
   position: relative;
   gap: 6px;
   font-size: 14px;
@@ -490,6 +502,24 @@
   border-radius: 18px;
 }
 
+.mica-picker-surface[data-mobile]:not([data-dragging]) {
+  transition: translate var(--motion-slow) var(--ease-soft);
+}
+.mica-picker-surface[data-mobile] :is(.quick-pick-heading, .composer-model-panel-header) {
+  position: relative;
+  touch-action: none;
+  user-select: none;
+}
+.mica-picker-surface[data-mobile] :is(.quick-pick-heading, .composer-model-panel-header)::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 3px;
+  background: var(--color-line-strong);
+  border-radius: 3px;
+}
 .composer-model-panel-header {
   display: flex;
   flex: none;
@@ -508,7 +538,7 @@
 }
 
 .composer-model-panel[data-mobile] .composer-model-panel-side {
-  width: clamp(94px, 29%, 142px);
+  width: clamp(108px, 32%, 142px);
   overscroll-behavior: contain;
 }
 
