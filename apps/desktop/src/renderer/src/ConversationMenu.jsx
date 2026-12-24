@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArcoAction } from '@mica-config-ui/web'
+import { ArcoAction, clickCameFromTextSelection } from '@mica-config-ui/web'
 
 /** 贴着指针开，越界时退回窗口内；留给边缘 4px。 */
 export function conversationMenuPosition(x, y, w, h, viewportWidth, viewportHeight) {
@@ -94,6 +94,7 @@ export function ConversationMenuRow({
   children,
   className = '',
   iconOnly = false,
+  onClick,
   ...props
 }) {
   // danger 是调用方的语义标记（删除类动作），不落成 DOM 属性。
@@ -102,7 +103,12 @@ export function ConversationMenuRow({
     <ArcoAction
       type="button"
       role="menuitem"
-      className={`flex h-7 ${iconOnly ? 'w-7 justify-center' : 'w-full gap-2 px-2'} items-center mica-arco-row text-left text-[13px] disabled:opacity-35${className ? ` ${className}` : ''}`}
+      className={`flex h-7 ${iconOnly ? 'w-7 justify-center' : 'w-full gap-2 px-2'} items-center mica-arco-row text-left text-[13px] select-text disabled:opacity-35${className ? ` ${className}` : ''}`}
+      onClick={(event) => {
+        // 菜单行文字可拖选，松手不执行动作（含行尾纯图标删除行，detail 0 的键盘触发不受影响）。
+        if (clickCameFromTextSelection(event)) return
+        onClick?.(event)
+      }}
       {...props}
     >
       <span className="grid w-4 shrink-0 place-items-center">

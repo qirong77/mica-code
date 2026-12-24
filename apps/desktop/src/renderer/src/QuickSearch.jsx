@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Input } from '@mica-config-ui/web'
+import { clickCameFromTextSelection, Input, refocusPickerInputOnKeyDown } from '@mica-config-ui/web'
 import { FileIcon } from './FileIcon'
 import { createSearchRequestId } from './search-request'
 
@@ -122,6 +122,15 @@ function normalize(item, root, mode) {
 
 export function QuickSearch({ getRoot, openFile, closeActiveFile, disabled = false }) {
   const inputRef = useRef(null)
+  const listRef = useRef(null)
+  // 行上拖选过之后焦点停在行按钮上：下一次键入时才还给搜索框（同 CwdPicker）。
+  useEffect(() => {
+    const onKey = (event) => {
+      if (refocusPickerInputOnKeyDown(event, inputRef.current, listRef.current)) event.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const requestRef = useRef(0)
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState('files')
@@ -328,6 +337,7 @@ export function QuickSearch({ getRoot, openFile, closeActiveFile, disabled = fal
           />
         </div>
         <div
+          ref={listRef}
           role="listbox"
           aria-label="搜索结果"
           id="quick-search-results"
@@ -347,9 +357,11 @@ export function QuickSearch({ getRoot, openFile, closeActiveFile, disabled = fal
                   className={`quick-pick-row${mode === 'text' ? ' is-multiline' : ''}${
                     selected === index ? ' is-selected' : ''
                   }`}
-                  onMouseEnter={() => setSelected(index)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
+                  onMouseEnter={(event) => {
+                    if ((event.buttons & 1) === 0) setSelected(index)
+                  }}
+                  onClick={(event) => {
+                    if (clickCameFromTextSelection(event)) return
                     setSelected(index)
                     const opening =
                       mode === 'text'

@@ -148,10 +148,19 @@ export function createCloudSessionClient({
       }
       if (!response.ok) {
         const code = value?.error?.code
+        // 404 要说清缺的是哪类对象：服务端的 details 里带着 entity/id（会话还是消息），
+        // 不能一律压成「找不到这条会话或对象」——分叉失败时用户分不清该刷新列表还是换一条消息分叉。
+        const missing = response.status === 404 ? value?.error?.details : undefined
         const message = code === 'not_found' && value?.error?.message === 'Route not found'
           ? '云会话服务未实现该接口'
-          : ({ 401: '云会话认证失败', 404: '找不到这条会话或对象', 409: '云会话版本或租约冲突，请刷新后重试' })[response.status]
-            || `云会话请求失败（HTTP ${response.status}）`
+          : missing?.entity === 'session'
+            ? `找不到这条会话（${missing.id ?? ''}）：它可能已被删除`
+            : missing?.entity === 'message'
+              ? `找不到要分叉的这条消息（${missing.id ?? ''}）：它可能已被压缩删除，请从更晚的消息分叉`
+              : missing?.entity
+                ? `找不到${missing.entity}（${missing.id ?? ''}）`
+                : ({ 401: '云会话认证失败', 404: '找不到这条会话或对象', 409: '云会话版本或租约冲突，请刷新后重试' })[response.status]
+                  || `云会话请求失败（HTTP ${response.status}）`
         throw new CloudSessionServiceError(message, response.status, code, value?.error?.details)
       }
       if (value?.ok !== true || (!Object.hasOwn(value, 'data') && path !== 'health'))
@@ -403,11 +412,16 @@ export function createCloudSessionClient({
     },
     update: (id, body) => mutate(id, 'PATCH', '', body),
     delete: (id) => mutate(id, 'DELETE', ''),
+    // Fork 是只读复制：服务端在写事务里按当前已落盘状态复制，不要求 revision 配对。
+    // 此前先取 meta 再带 expectedRevision 提交，源会话运行中（检查点不断推进）时
+    // revision 一递增就撞冲突——分叉本不该被运行中的写入挡住，更不该影响它。
     fork: async (id, options = {}) => request(`${sessionPath(id)}/fork`, {
       method: 'POST', body: {
-        expectedRevision: checkedRevision((await meta(id))?.revision),
         ...(typeof options.fromMessageId === 'string' && options.fromMessageId.trim()
           ? { fromMessageId: options.fromMessageId.trim() }
+          : {}),
+        ...(Number.isSafeInteger(options.fromSeq) && options.fromSeq > 0
+          ? { fromSeq: options.fromSeq }
           : {})
       }
     }),

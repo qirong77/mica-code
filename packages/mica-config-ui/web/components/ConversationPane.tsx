@@ -20,6 +20,7 @@ import { Input } from './ArcoSettings.js';
 import { Modal } from './Modal.js';
 import { appIcons } from '../icons.js';
 import { formatCharCount } from '../format.js';
+import { clickCameFromTextSelection } from '../textSelection.js';
 import type { ConfigWebConversationItem } from '../../src/shared/types.js';
 import type { ConversationFilter, TurnBlock, TurnStats } from '../conversationView.js';
 
@@ -320,7 +321,10 @@ export function TurnHead({
         type="button"
         className="mica-picker-row conversation-row-head"
         aria-haspopup="dialog"
-        onClick={() => onOpen([item])}
+        onClick={(event) => {
+          if (clickCameFromTextSelection(event)) return;
+          onOpen([item]);
+        }}
       >
         <span className="conversation-seq" title={String(item.sequence)}>
           {item.sequence}
@@ -352,7 +356,10 @@ export function RecordRow({ item, onOpen }: { item: ConfigWebConversationItem; o
         type="button"
         className="mica-picker-row conversation-row-head"
         aria-haspopup="dialog"
-        onClick={() => onOpen([item])}
+        onClick={(event) => {
+          if (clickCameFromTextSelection(event)) return;
+          onOpen([item]);
+        }}
       >
         <span className="conversation-seq" title={String(item.sequence)}>
           {item.sequence}
@@ -393,7 +400,10 @@ export function RunRow({ records, onOpen }: { records: ConfigWebConversationItem
         type="button"
         className="mica-picker-row conversation-row-head"
         aria-haspopup="dialog"
-        onClick={() => onOpen(records)}
+        onClick={(event) => {
+          if (clickCameFromTextSelection(event)) return;
+          onOpen(records);
+        }}
       >
         <span className="conversation-seq" title={range}>
           {range}

@@ -5,7 +5,6 @@ import {
   conversationAnchorIndex,
   promptJumpPlan,
   promptRailWindow,
-  promptReplyExcerpt,
   timelineDotIndices,
   timelineUserMessages
 } from './chat-conversation-nav.js'
@@ -23,29 +22,6 @@ describe('提问时间线', () => {
     expect(timelineUserMessages([row, { ...reply, text: '新的片段' }], prompts)).toBe(prompts)
     const edited = { ...row, text: '已修改' }
     expect(timelineUserMessages([edited, reply], prompts)).toEqual([edited])
-  })
-
-  it('预览只取该条提问的首段可见回答，不混入工具、思考和后续轮次', () => {
-    const ask = { role: 'user', kind: 'message', text: '请检查' }
-    const next = { ...ask }
-    const answer = {
-      role: 'assistant',
-      kind: 'message',
-      text: '## 结果\n**通过** `check`，见[报告](https://example.org)'
-    }
-    const rows = [
-      ask,
-      { ...answer, kind: 'tool' },
-      { ...answer, kind: 'reasoning' },
-      { ...answer, compactNote: true },
-      { ...answer, text: ' ' },
-      next,
-      answer,
-      { ...answer, text: '第二段' }
-    ]
-    expect(promptReplyExcerpt(rows, ask)).toBe('')
-    expect(promptReplyExcerpt(rows, next)).toBe('结果 通过 check，见报告')
-    expect(promptReplyExcerpt(rows, { ...ask })).toBe('')
   })
 
   it('按轮次滚动，只渲染可见刻度和缓冲区，两端按剩余历史渐隐', () => {

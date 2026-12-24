@@ -18,6 +18,14 @@ export function forkMessageId(value: unknown) {
   return text(value, 'fromMessageId', 200);
 }
 
+/** 节点 Fork 的序号兜底：服务端消息序号从 1 起，0 或负数没有对应行。 */
+export function forkSeq(value: unknown) {
+  if (value === undefined || value === null) return undefined;
+  const seq = numeric(value, 'fromSeq', true);
+  if (seq < 1) throw invalid('fromSeq must be a positive integer');
+  return seq;
+}
+
 function text(value: unknown, field: string, max = 200): string {
   if (typeof value !== 'string' || !value.trim() || value.length > max)
     throw invalid(`${field} must be a non-empty string of at most ${max} characters`);

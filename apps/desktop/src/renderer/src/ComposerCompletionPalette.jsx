@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { IconAt, IconPuzzle } from '@tabler/icons-react'
+import { clickCameFromTextSelection } from '@mica-config-ui/web'
 import { QuickPickDialog } from './QuickPickDialog'
 import { usePopoverDismiss } from './Popover'
 import { completionGroup } from './chat-completions'
@@ -142,10 +143,14 @@ export default function ComposerCompletionPalette({
                 className={`quick-pick-option mica-picker-row${index === activeIndex ? ' is-highlighted' : ''}`}
                 // 悬停给出处：skill 是 SKILL.md 的绝对路径（插入的也是它），MCP 是配置位置
                 title={completionTitle(item)}
-                onMouseMove={() => onActiveIndex(index)}
-                // 保留 textarea 的焦点，点击时插入。
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => onSelect(item)}
+                // 候选名 / 说明可拖选复制，拖选松手不插入；拖选中不跟高亮（不用再挡 mousedown 保 textarea 焦点）。
+                onMouseMove={(event) => {
+                  if ((event.buttons & 1) === 0) onActiveIndex(index)
+                }}
+                onClick={(event) => {
+                  if (clickCameFromTextSelection(event)) return
+                  onSelect(item)
+                }}
               >
                 <HighlightedLabel text={item.label} highlights={item.highlights} />
                 <span className="chat-command-description mica-picker-meta">

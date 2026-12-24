@@ -156,7 +156,7 @@
   pointer-events: auto;
 }
 .chat-prompt-handle:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
-.chat-prompt-track, .chat-prompt-anchor { display: none; }
+.chat-prompt-track { display: none; }
 .chat-prompt-tick {
   width: 100%;
   height: 3px;
@@ -174,7 +174,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .main-chat:not(.is-mobile) :is(.chat-prompt-track, .chat-prompt-anchor) { display: block; }
+  .main-chat:not(.is-mobile) .chat-prompt-track { display: block; }
   /* 同一列的键盘焦点框；鼠标只命中刻度本身，轨道上下不留隐形按钮。 */
   .main-chat:not(.is-mobile) .chat-prompt-handle:has(+ .chat-prompt-track) {
     position: absolute;
@@ -231,44 +231,37 @@
   background: var(--color-fg-max);
   opacity: 1;
 }
-.chat-prompt-anchor {
-  position: absolute;
-  left: calc(var(--rail-width) + 6px);
-  top: 50%;
-  width: min(330px, calc(100% - var(--rail-width) - 16px));
-  translate: 0 -50%;
-  transition: transform var(--motion-fast) var(--ease-soft);
-}
-.chat-prompt-preview {
-  padding: 9px 11px;
-  overflow: hidden;
-}
-.chat-prompt-caption { display: flex; align-items: baseline; gap: 12px; }
-.chat-prompt-caption strong { flex: 1; font-weight: 550; }
-.chat-prompt-preview p {
-  display: -webkit-box;
-  margin: 4px 0 0;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  color: var(--color-fg-muted);
-  font-size: 12px;
-  line-height: 19px;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
 .chat-prompt-panel[hidden] { display: none; }
 .chat-prompt-panel:not([hidden]) {
   left: calc(var(--rail-width) + 4px);
   display: flex;
-  width: max-content;
-  min-width: min(220px, calc(100% - var(--rail-width) - 12px));
+  width: min(360px, calc(100% - var(--rail-width) - 12px));
   max-width: calc(100% - var(--rail-width) - 12px);
   flex-direction: column;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   pointer-events: auto;
   padding: 4px;
 }
+.chat-prompt-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 2px 6px;
+}
+.chat-prompt-search { flex: 1; min-width: 0; }
+.chat-prompt-count { flex: none; }
+/* 滚动只发生在行列表上，头部搜索与条数常驻；position:relative 让行 offsetTop
+   直接是列表内的滚动坐标（定位滚动只认这个口径）。 */
+.chat-prompt-list {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.chat-prompt-empty { padding: 6px 8px; }
 .chat-prompt-panel .mica-picker-row {
   flex: none;
   cursor: pointer;
@@ -626,7 +619,6 @@
   line-height: 22px;
   white-space: nowrap;
   cursor: default;
-  user-select: none;
 }
 
 /* 这一轮花的时间：夹在操作按钮与日期时间之间。 */
@@ -639,7 +631,6 @@
   line-height: 22px;
   white-space: nowrap;
   cursor: default;
-  user-select: none;
 }
 
 /* 耗时与日期时间是两段信息，中间用一个 · 隔开：只靠 6px 间距会读成一句话
@@ -2790,7 +2781,10 @@ html[data-appearance='light'] .main-chat .chat-thinking[data-collapsed] {
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
-  user-select: none;
+  /* 收起态摘要是可读的正文：允许拖选复制，拖选松手不展开（ChatView 侧拦截）；
+     展开态的 [data-resizable] 头仍是拖高柄，保持 none。 */
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .main-chat .chat-thinking[data-collapsed] .chat-thinking-head:focus-visible {

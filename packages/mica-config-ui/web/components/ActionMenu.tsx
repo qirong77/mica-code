@@ -13,6 +13,7 @@ import {
 // Arco 都拉进调用方的 chunk，而这个菜单也要给「38px 的浏览器顶栏」这种小页面用。
 import ArcoButton from '@arco-design/web-react/es/Button';
 // The host's ArcoProvider (or the editor's virtual theme) supplies the shared CSS.
+import { clickCameFromTextSelection } from '../textSelection.js';
 
 export type MenuListProps = HTMLAttributes<HTMLDivElement> & {
   autoFocus?: boolean;
@@ -125,7 +126,11 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
       aria-checked={typeof selected === 'boolean' ? selected : undefined}
       className={`mica-menu-item mica-arco-row${danger ? ' is-danger' : ''} ${className}`.trim()}
       // Arco forwards React's mouse event, despite declaring a DOM Event callback.
-      onClick={onClick as ComponentProps<typeof ArcoButton>['onClick']}
+      // 「拖选行内文字后松手」的那次 click 不执行菜单动作，选区留给复制。
+      onClick={((event: Parameters<NonNullable<MenuItemProps['onClick']>>[0]) => {
+        if (clickCameFromTextSelection(event)) return;
+        onClick?.(event);
+      }) as unknown as ComponentProps<typeof ArcoButton>['onClick']}
     >
       {icon != null && icon !== false && (
         <span className="mica-menu-icon" aria-hidden="true">

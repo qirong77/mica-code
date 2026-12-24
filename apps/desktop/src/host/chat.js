@@ -481,8 +481,9 @@ function configuredProvider(providerId) {
 
 function forkSession(sessionId) {
   if (!isValidSessionId(sessionId)) throw new Error('Invalid session id')
-  if (isChatSessionRunning(sessionId) || localSessionOwner(sessionId))
-    throw new Error('Cannot fork a session while its turn is running')
+  // 运行中照样可以 Fork：复制的是最近一次已落盘的检查点快照（独立会话、独立文件），
+  // 运行中的轮次在另一个进程里继续写源会话，互不干扰。forkSessionSnapshot 会把
+  // 运行态字段（activeTurn 等）从副本里摘掉，副本以 completed 状态起步。
   const source = localSessionStore().load(sessionId)
   if (!source) throw new Error('Session not found')
   if (source?.id !== sessionId) throw new Error('Invalid session')
@@ -500,8 +501,8 @@ function forkSession(sessionId) {
 /** 从某一条助手消息节点分叉：只复制到该节点为止的历史，并挂成源会话的 fork 子会话。 */
 function forkSessionAtMessage(sessionId, target) {
   if (!isValidSessionId(sessionId)) throw new Error('Invalid session id')
-  if (isChatSessionRunning(sessionId) || localSessionOwner(sessionId))
-    throw new Error('Cannot fork a session while its turn is running')
+  // 同整份 Fork：运行中分叉到某个已完成消息是安全的——该节点在磁盘快照里已有
+  // 定格的历史，正在跑的那一轮在源会话继续，不读副本也不写副本。
   const source = localSessionStore().load(sessionId)
   if (!source) throw new Error('Session not found')
   if (source?.id !== sessionId) throw new Error('Invalid session')
@@ -3448,8 +3449,16 @@ export function registerChatIpc() {
     if (cloudMode()) {
       if (fromMessage !== undefined) {
         const messageId = typeof fromMessage?.messageId === 'string' ? fromMessage.messageId.trim() : ''
-        if (!messageId) throw new Error('这条消息还没有同步到会话服务，请稍后再试')
-        const result = await cloudSessionClient().fork(sessionId, { fromMessageId: messageId })
+        const fromSeq = Number.isSafeInteger(fromMessage?.historySeq) && fromMessage.historySeq > 0
+          ? fromMessage.historySeq
+          : undefined
+        if (!messageId && fromSeq === undefined) throw new Error('这条消息还没有同步到会话服务，请稍后再试')
+        // id 与序号都带上：服务端先按 id 定位，对不上的历史行（如从本地镜像复原的行）
+        // 再按序号兜底，两边都落空才如实报「找不到要分叉的这条消息」。
+        const result = await cloudSessionClient().fork(sessionId, {
+          ...(messageId ? { fromMessageId: messageId } : {}),
+          ...(fromSeq !== undefined ? { fromSeq } : {})
+        })
         notifySessionListChanged()
         if (!result?.id) throw new Error('云会话服务未返回分叉会话 ID')
         return {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ArcoAction, Input } from '@mica-config-ui/web'
+import { ArcoAction, clickCameFromTextSelection, Input, refocusPickerInputOnKeyDown } from '@mica-config-ui/web'
 import { IconSearch, IconX } from '@tabler/icons-react'
 import { Highlighted } from './SessionTree'
 import { relativeTimeShort } from './relative-time'
@@ -53,6 +53,15 @@ export function SessionQuickOpen({
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   const id = useId()
+
+  // 行上拖选过之后焦点落在 body 上：下一次键入时才还给搜索框（拖选松手时 focus 会清掉选区）。
+  useEffect(() => {
+    const onKey = (event) => {
+      if (refocusPickerInputOnKeyDown(event, inputRef.current, listRef.current)) event.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const groups = useMemo(() => groupById(projects), [projects])
   const { items, total } = useMemo(() => {
@@ -219,9 +228,13 @@ export function SessionQuickOpen({
                 aria-selected={activeIndex === index}
                 data-quick-index={index}
                 className={`mica-picker-row${activeIndex === index ? ' is-highlighted' : ''}`}
-                onPointerMove={(event) => { if (event.pointerType !== 'touch') setActive(index) }}
-                onPointerDown={(event) => { if (event.pointerType === 'mouse') event.preventDefault() }}
-                onClick={() => choose(item)}
+                onPointerMove={(event) => {
+                  if (event.pointerType !== 'touch' && (event.buttons & 1) === 0) setActive(index)
+                }}
+                onClick={(event) => {
+                  if (clickCameFromTextSelection(event)) return
+                  choose(item)
+                }}
               >
                 <StateDot state={state} />
                 <span className="mica-picker-label flex-1" title={item.title}>

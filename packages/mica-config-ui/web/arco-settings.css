@@ -533,6 +533,11 @@ html[data-appearance='light'] .mica-menu {
   font: inherit;
   font-size: 13px;
   text-align: start;
+  /* 行内文字（路径 / 模型名 / 会话标题…）允许鼠标拖选复制；Arco 的 `.arco-btn`
+     自带 user-select:none，必须在这里压回去。拖选松手不触发行点击，由行 onClick
+     侧的 clickCameFromTextSelection（textSelection.ts）负责。 */
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .mica-picker-row:is(.is-highlighted, [aria-current='location'], [data-active='true']) {
@@ -593,6 +598,8 @@ html[data-appearance='light'] .mica-menu {
   text-overflow: ellipsis;
   overflow: hidden;
   transition: background 80ms ease;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 :where(body.mica-arco-theme, .mica-config-ui)
@@ -686,6 +693,8 @@ html[data-appearance='light'] .mica-menu {
   line-height: 20px;
   text-align: left;
   white-space: nowrap;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .mica-menu-item.arco-btn > :is(span, svg) {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, Switch as ConfigSwitch } from '@mica-config-ui/web';
+import { Button, clickCameFromTextSelection, Input, refocusPickerInputOnKeyDown, Switch as ConfigSwitch } from '@mica-config-ui/web';
 import { LoaderCircle, Monitor, Server, Wifi } from 'lucide-react';
 
 function peerTitle(machine) {
@@ -71,6 +71,16 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const inputRef = useRef(null);
+  const machineListRef = useRef(null);
+  // 电脑行上拖选过之后焦点停在行上：下一次键入时才还给搜索框（松手时 focus 会清掉选区）。
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return undefined;
+    const onKey = (event) => {
+      if (refocusPickerInputOnKeyDown(event, inputRef.current, machineListRef.current)) event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
   // 局域网访问策略属于页面所在的这台运行时（`api.access` 就是宿主的同一份策略）。
   // Web 页面也能读写：`plugin-host:access-*` 在服务端的 invoke 通道里同样注册。
   const canControlAccess = typeof api?.access?.get === 'function';
@@ -256,7 +266,9 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
         title={`运行电脑：${title}${remoteMachine ? '（当前是另一台电脑）' : ''}`}
         aria-label={`运行电脑：${title}${remoteMachine ? '（当前是另一台电脑）' : ''}`}
         aria-expanded={open}
-        onClick={() => {
+        onClick={(event) => {
+          // 电脑名可拖选复制，松手不开关面板。
+          if (clickCameFromTextSelection(event)) return;
           hover.pin();
           const next = !open;
           setOpen(next);
@@ -291,6 +303,7 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
             />
           </div>
           <div
+            ref={machineListRef}
             className="quick-pick-machine-list max-h-60 overflow-auto px-1 pb-1"
             role="listbox"
             aria-label="会话服务里的运行电脑"
@@ -308,7 +321,10 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
                     disabled={Boolean(busy)}
                     title={label}
                     className="quick-pick-row mica-picker-row w-full text-left"
-                    onClick={() => void select(machine)}
+                    onClick={(event) => {
+                      if (clickCameFromTextSelection(event)) return;
+                      void select(machine);
+                    }}
                   >
                     {busy === machine.machineId ? (
                       <LoaderCircle size={13} className="shrink-0 animate-spin" />

@@ -35,25 +35,6 @@ export function timelineUserMessages(transcript, previous) {
   return next
 }
 
-/** 只在预览时取这一问之后的第一段公开回复，不把思考、工具或下一轮的回答串进来。 */
-export function promptReplyExcerpt(transcript, prompt) {
-  const start = transcript.indexOf(prompt)
-  if (start < 0) return ''
-  for (let index = start + 1; index < transcript.length; index++) {
-    const row = transcript[index]
-    if (row.kind !== 'message' || row.queued || row.compactNote) continue
-    if (row.role === 'user') break
-    if (row.role !== 'assistant' || !row.text?.trim()) continue
-    // 预览只显示三行纯文本，不在指针移动时再渲染一次 Markdown。
-    return row.text.trimStart().slice(0, 500)
-      .replace(/^\s*(?:#{1,6}|>|[-*+])\s+/gm, '')
-      .replace(/!?\[([^\]\n]*)\]\([^)]+\)/g, '$1')
-      .replace(/\*\*|`/g, '')
-      .replace(/\s+/g, ' ').trim()
-  }
-  return ''
-}
-
 // 桌面端每轮占满一格（包括两道横线之间的空白）。只挂载视口上下各多四格。
 export const PROMPT_TICK_HEIGHT = 10
 

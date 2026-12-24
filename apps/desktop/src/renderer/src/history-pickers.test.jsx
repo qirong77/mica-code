@@ -19,6 +19,9 @@ test('触屏手柄只呈现五个采样点，桌面轨道按轮次渲染且顶�
   expect(markup).toContain('class="chat-prompt-step"')
   expect(markup).not.toContain('role="tooltip"')
   expect(markup).toContain('加载更早的提问')
+  // 完整列表的头部常驻：筛选框与总条数，收起时也在隐藏面板里渲染。
+  expect(markup).toContain('120 条')
+  expect(markup).toContain('筛选提问')
 })
 
 test('快速打开保留标题、完整目录提示、状态名称和活动选项', () => {

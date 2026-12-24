@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { timings } from '../request-timing.js'
+import { NotFoundError } from './types.js'
 
 type Pending = {
   resolve(value: unknown): void
@@ -24,6 +25,8 @@ type Reply = {
     status?: number
     code?: string
     details?: unknown
+    entity?: string
+    entityId?: string
     expected?: number
     actual?: number
     expectedRevision?: number
@@ -32,6 +35,8 @@ type Reply = {
 }
 
 function remoteError(value: NonNullable<Reply['error']>): Error {
+  if (value.name === 'NotFoundError' && value.entity && value.entityId)
+    return new NotFoundError(value.entity, value.entityId)
   const error = new Error(value.message || 'Session write worker request failed') as Error & {
     status?: number
     code?: string

@@ -365,6 +365,45 @@ describe('cloud session client', () => {
     expect(new URL(statsCall.url).search).toBe('?from=2026-01-01&to=2026-01-07')
   })
 
+  it('forks without a revision round-trip and carries the sequence fallback', async () => {
+    const paths = []
+    const bodies = []
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const parsed = new URL(String(url))
+      paths.push([parsed.pathname, init.method || 'GET'])
+      if (init.body !== undefined && parsed.pathname.endsWith('/fork')) bodies.push(wireBody(init))
+      return wireJson({ ok: true, data: { revision: 9, id: 'new-fork' } })
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x' })
+    await client.fork('running-session')
+    await client.fork('running-session', { fromMessageId: 'm-1', fromSeq: 7 })
+    // 只读复制不再先取 meta 对 revision：源会话运行中检查点推进也不会让 Fork 撞版本。
+    expect(paths.filter(([path]) => path.includes('/meta'))).toEqual([])
+    const [whole, node] = bodies
+    expect(whole).not.toHaveProperty('expectedRevision')
+    expect(node).toEqual({ fromMessageId: 'm-1', fromSeq: 7 })
+  })
+
+  it('names the missing object from a 404 details payload instead of one generic line', async () => {
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const parsed = new URL(String(url))
+      if (parsed.pathname.endsWith('/machines/register')) {
+        const request = wireBody(init)
+        return wireJson({ ok: true, data: { machineId: request.machineId, machineName: request.machineName } })
+      }
+      const missing = String(url).includes('/fork')
+        ? { entity: 'message', id: 'gone-message' }
+        : { entity: 'session', id: 'gone-session' }
+      return wireJson(
+        { ok: false, error: { code: 'not_found', message: `${missing.entity} ${missing.id} was not found`, details: missing } },
+        { status: 404 }
+      )
+    })
+    const client = createCloudSessionClient({ url: 'http://127.0.0.1:8787', token: 'x' })
+    await expect(client.fork('s', { fromMessageId: 'gone-message' })).rejects.toThrow(/要分叉的这条消息.*gone-message/)
+    await expect(client.meta('gone-session')).rejects.toThrow(/找不到这条会话.*gone-session/)
+  })
+
   it('revalidates cached history and reuses the body after a 304', async () => {
     let calls = 0
     const conditionalHeaders = []

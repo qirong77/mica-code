@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ArcoAction, Input } from '@mica-config-ui/web'
+import { ArcoAction, clickCameFromTextSelection, Input, refocusPickerInputOnKeyDown } from '@mica-config-ui/web'
 import { IconFolder, IconFolderOpen, IconSearch } from '@tabler/icons-react'
 import { normalizeCwd, rankCwdMatches, splitCwd } from './cwd-recents'
 import { pickDirectory } from './pick-directory'
@@ -35,11 +35,14 @@ export function CwdPicker({
   const [pending, setPending] = useState(false)
   const disabled = busy || pending
   const inputRef = useRef(null)
+  const listRef = useRef(null)
   const selectedRef = useRef(null)
   const listId = useId()
   useEffect(() => {
     const onKey = (event) => {
       if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) onClose()
+      // 行上拖选过之后焦点停在行按钮上：下一次键入时才还给搜索框（松手时还会被 focus 清掉选区）。
+      else if (refocusPickerInputOnKeyDown(event, inputRef.current, listRef.current)) event.preventDefault()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -148,7 +151,13 @@ export function CwdPicker({
           {error || folderError}
         </div>
       )}
-      <div className="quick-pick-list" role="listbox" aria-label="项目目录" id={listId}>
+      <div
+        ref={listRef}
+        className="quick-pick-list"
+        role="listbox"
+        aria-label="项目目录"
+        id={listId}
+      >
         <div className="quick-pick-section">
           <span className="quick-pick-section-title">最近路径</span>
         </div>
@@ -156,7 +165,10 @@ export function CwdPicker({
           type="button"
           className="quick-pick-option mica-picker-row"
           disabled={disabled}
-          onClick={chooseFolder}
+          onClick={(event) => {
+            if (clickCameFromTextSelection(event)) return
+            void chooseFolder()
+          }}
         >
           <IconFolderOpen size={15} />
           <span className="mica-picker-label">选择文件夹…</span>
@@ -178,9 +190,16 @@ export function CwdPicker({
               title={entry.path}
               disabled={disabled}
               className={`quick-pick-option mica-picker-row${active ? ' is-highlighted' : ''}`}
-              onMouseDown={(event) => event.preventDefault()}
-              onMouseMove={() => setHighlight(index)}
-              onClick={() => apply(entry.path)}
+              // 不再 preventDefault 挡 mousedown：行内路径要能拖选复制；mousedown 会把焦点
+              // 从搜索框挪到行上，下一次键入由窗口 keydown 归还（松手时 focus 会清掉选区）。
+              // 拖选进行中（buttons 按下）不跟高亮，免得 scrollIntoView 与选区打架。
+              onMouseMove={(event) => {
+                if ((event.buttons & 1) === 0) setHighlight(index)
+              }}
+              onClick={(event) => {
+                if (clickCameFromTextSelection(event)) return
+                void apply(entry.path)
+              }}
             >
               <IconFolder size={15} />
               <span className="quick-pick-row-main">

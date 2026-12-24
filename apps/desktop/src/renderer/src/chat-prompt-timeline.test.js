@@ -64,4 +64,15 @@ describe('prompt timeline rows', () => {
     expect(css).toMatch(/\.chat-prompt-rail \{[^}]*-\s*var\(--rail-gap\)\s*-\s*var\(--rail-left\)/)
     expect(css).not.toMatch(/\.chat-prompt-rail \{[^}]*var\(--rail-handle\) \/ 2/)
   })
+
+  it('hover opens the full list; deliberate open loads all older history once', () => {
+    const track = readFileSync(new URL('./ChatPromptTrack.jsx', import.meta.url), 'utf8')
+    // 悬停稍停打开完整列表（不再只给单击预览卡），列表带筛选与条数。
+    expect(track).toContain("onOpenList('hover'")
+    expect(track).not.toContain('chat-prompt-preview')
+    expect(source).toContain("onLoadOlder?.(true)")
+    expect(source).toContain('筛选本次对话的提问')
+    expect(css).not.toContain('chat-prompt-preview')
+    expect(css).toMatch(/\.chat-prompt-panel:not\(\[hidden\]\) \{[^}]*width: min\(360px/)
+  })
 })

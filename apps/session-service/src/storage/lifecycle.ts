@@ -12,7 +12,7 @@ type Metadata = {
   titleSource?: 'derived' | 'auto' | 'manual';
 };
 export type PatchSessionInput = WriterMutation & Metadata & { parentSessionId?: string | null };
-export type ForkSessionInput = Metadata & { id?: string; expectedRevision?: number; fromMessageId?: string };
+export type ForkSessionInput = Metadata & { id?: string; expectedRevision?: number; fromMessageId?: string; fromSeq?: number };
 
 type Change = (sessionId: string, action: 'created' | 'updated' | 'deleted', revision: number, payload?: Record<string, unknown>) => void;
 
@@ -67,13 +67,23 @@ export function forkSession(db: Database, source: Session, input: ForkSessionInp
   const target = input.id ?? crypto.randomUUID();
   const prefix = crypto.randomUUID();
   const fromMessageId = input.fromMessageId;
-  const scoped = fromMessageId !== undefined;
+  const fromSeq = input.fromSeq;
+  const scoped = fromMessageId !== undefined || fromSeq !== undefined;
   let cutoffSeq = 0;
   if (scoped) {
-    const found = db.query<{ seq: number }, [string, string]>(
-      'SELECT seq FROM messages WHERE session_id = ? AND id = ?',
-    ).get(source.id, fromMessageId);
-    if (!found) throw new NotFoundError('message', fromMessageId);
+    // 节点定位先按消息 id；id 对不上（历史从本地镜像/分页复原、或源消息已被
+    // 后端回收）时按客户端给的序号兜底——序号就是历史行在服务端的位置。
+    const byId = fromMessageId === undefined
+      ? null
+      : db.query<{ seq: number }, [string, string]>(
+          'SELECT seq FROM messages WHERE session_id = ? AND id = ?',
+        ).get(source.id, fromMessageId);
+    const found = byId ?? (fromSeq === undefined
+      ? null
+      : db.query<{ seq: number }, [string, number]>(
+          'SELECT seq FROM messages WHERE session_id = ? AND seq = ?',
+        ).get(source.id, fromSeq));
+    if (!found) throw new NotFoundError('message', fromMessageId ?? `seq:${fromSeq}`);
     cutoffSeq = found.seq;
   }
   const baseTitle = (source.title ?? '').trim().replace(/(?:\s*\(fork\))+$/i, '').trim() || 'Untitled session';

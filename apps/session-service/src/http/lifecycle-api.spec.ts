@@ -379,6 +379,47 @@ describe('session lifecycle and account usage API', () => {
     } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
   });
 
+  it('falls back to fromSeq when the fork message id no longer resolves, and forks while a turn lease is held', async () => {
+    const f = await fixture();
+    try {
+      await f.request('/v1/sessions', { id: 'seq-source', title: 'Seq source', cwd: '/work' });
+      const lease = (await f.request('/v1/sessions/seq-source/lease', { ownerId: 'writer' })).json.data.id;
+      let rev = 0;
+      const append = async (body: unknown) => {
+        const res = await f.request('/v1/sessions/seq-source/append', { leaseId: lease, expectedRevision: rev, ...(body as object) });
+        rev += 1;
+        return res;
+      };
+      await append({ message: { id: 'u1', role: 'user' } });
+      await append({ messageId: 'u1', part: { partType: 'text', inlinePayload: 'first question' } });
+      await append({ message: { id: 'a1', role: 'assistant' } });
+      await append({ messageId: 'a1', part: { partType: 'text', inlinePayload: 'first answer' } });
+      await append({ message: { id: 'u2', role: 'user' } });
+      await append({ messageId: 'u2', part: { partType: 'text', inlinePayload: 'later question' } });
+      // 桌面端历史行可能带着与服务端对不上的 id（本地镜像复原的行），此时序号兜底定位。
+      const sequenced = await f.request('/v1/sessions/seq-source/fork', {
+        id: 'seq-fork', fromMessageId: 'stale-id-from elsewhere', fromSeq: 2
+      }, 'POST');
+      expect(sequenced.response.status).toBe(201);
+      const sequencedDetail = (await f.request('/v1/sessions/seq-fork')).json.data;
+      expect(sequencedDetail.messages.map((m: any) => m.role)).toEqual(['user', 'assistant']);
+      expect(sequencedDetail.parentSessionId).toBe('seq-source');
+      // 只带序号同样可以节点 Fork。
+      const seqOnly = await f.request('/v1/sessions/seq-source/fork', { id: 'seq-only-fork', fromSeq: 2 }, 'POST');
+      expect(seqOnly.response.status).toBe(201);
+      // id 与序号都落空才报 404，且 details 说清缺的是哪类对象。
+      const missing = await f.request('/v1/sessions/seq-source/fork', { fromMessageId: 'nope', fromSeq: 99 }, 'POST');
+      expect(missing.response.status).toBe(404);
+      expect(missing.json.error.details).toMatchObject({ entity: 'message' });
+      // 源会话还被运行中的轮次持租时整份 Fork 照样成立（复制已落盘状态，不碰源会话）。
+      const whole = await f.request('/v1/sessions/seq-source/fork', { id: 'running-fork' }, 'POST');
+      expect(whole.response.status).toBe(201);
+      const source = (await f.request('/v1/sessions/seq-source')).json.data;
+      expect(source.messages).toHaveLength(3);
+      expect(source.revision).toBe(rev);
+    } finally { await new Promise<void>((r) => f.server.close(() => r())); f.db.close(); await rm(f.root, { recursive: true, force: true }); }
+  });
+
   it('requires lease/revision for metadata changes, enforces acyclic parents and tombstones deletes', async () => {
     const f = await fixture();
     try {

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Input } from '@mica-config-ui/web'
+import { clickCameFromTextSelection, Input, refocusPickerInputOnKeyDown } from '@mica-config-ui/web'
 import { IconCheck, IconGitBranch, IconPlus, IconSearch, IconTag } from '@tabler/icons-react'
 import { formatTracking, relativeDateZh } from './git-refs'
 import { QuickPickDialog } from './QuickPickDialog'
@@ -57,6 +57,15 @@ export function BranchPicker({
   const listId = useId()
   const selectedRef = useRef(null)
   const requestRef = useRef(0)
+  const listRef = useRef(null)
+  // 行上拖选过之后焦点停在行按钮上：下一次键入时才还给搜索框（同 CwdPicker）。
+  useEffect(() => {
+    const onKey = (event) => {
+      if (refocusPickerInputOnKeyDown(event, inputRef.current, listRef.current)) event.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const load = useCallback(async () => {
     const request = ++requestRef.current
@@ -229,7 +238,13 @@ export function BranchPicker({
 
         {error && <div className="quick-pick-notice">{error}</div>}
 
-        <div role="listbox" id={listId} aria-label={title} className="quick-pick-list">
+        <div
+          ref={listRef}
+          role="listbox"
+          id={listId}
+          aria-label={title}
+          className="quick-pick-list"
+        >
           {loading && <p className="quick-pick-empty">正在读取 Git 分支…</p>}
           {!loading && !items.length && <p className="quick-pick-empty">没有匹配的分支或标签</p>}
           {!loading &&
@@ -252,9 +267,14 @@ export function BranchPicker({
                     disabled={busy}
                     title={item.type === 'ref' ? detailOf(item) : undefined}
                     className={`quick-pick-option mica-picker-row${active ? ' is-highlighted' : ''}`}
-                    onMouseMove={() => setSelected(index)}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => choose(item)}
+                    // 行内分支名 / 说明可拖选，松手不切换分支；拖选中不跟高亮。
+                    onMouseMove={(event) => {
+                      if ((event.buttons & 1) === 0) setSelected(index)
+                    }}
+                    onClick={(event) => {
+                      if (clickCameFromTextSelection(event)) return
+                      choose(item)
+                    }}
                   >
                     <Icon size={15} />
                     {item.type === 'action' ? (

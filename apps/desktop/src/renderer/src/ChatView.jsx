@@ -69,6 +69,7 @@ import {
   ArcoPopover,
   Button,
   Checkbox,
+  clickCameFromTextSelection,
   Input,
   MenuItem,
   MenuList,
@@ -2493,7 +2494,6 @@ function MessageFooter({
   thinking,
   files,
   onFork,
-  forkDisabled = false
 }) {
   const [copied, copy] = useCopied()
   const time = messageTimeLabel(at, kind)
@@ -2502,7 +2502,7 @@ function MessageFooter({
   // 复制按钮自己的 title / aria-label 也带上时间：悬停或聚焦在图标上就知道什么时候发/答的，
   // 不必先看见脚注那行字。
   const title = time ? `${label} · ${time.full}` : label
-  const forkTitle = forkDisabled ? '会话运行中，结束后可 Fork' : '从这条消息分叉出新会话'
+  const forkTitle = '从这条消息分叉出新会话'
   return (
     <div className="chat-message-footer">
       <ArcoAction
@@ -2520,7 +2520,6 @@ function MessageFooter({
           type="button"
           aria-label={forkTitle}
           title={forkTitle}
-          disabled={forkDisabled}
           onClick={onFork}
         >
           <IconGitFork size={15} />
@@ -3148,7 +3147,11 @@ function ThinkingBlock({
             aria-expanded={false}
             aria-label="展开思考"
             title="展开思考原文"
-            onClick={() => setManualOpen(true)}
+            onClick={(event) => {
+              // 折叠态摘要可拖选复制，松手不展开。
+              if (clickCameFromTextSelection(event)) return
+              setManualOpen(true)
+            }}
           >
             <span className="chat-thinking-label">{label}</span>
             {latest && head?.doing && (
@@ -3547,8 +3550,7 @@ export function MessageRowView({
   thinkingLabel,
   thinkingOpen = false,
   onToggleThinking,
-  onForkMessage,
-  forkDisabled = false
+  onForkMessage
 }) {
   if (message.kind === 'command') {
     return <CommandRow message={message} onCommandAction={onCommandAction} />
@@ -3654,7 +3656,6 @@ export function MessageRowView({
               ? () => onForkMessage(message)
               : undefined
           }
-          forkDisabled={forkDisabled}
           thinking={
             thinkingLabel
               ? {
@@ -3690,8 +3691,7 @@ const MessageRow = memo(MessageRowView, (previous, next) => {
     previous.onEditChange === next.onEditChange &&
     previous.onEditCancel === next.onEditCancel &&
     previous.onEditSubmit === next.onEditSubmit &&
-    previous.onForkMessage === next.onForkMessage &&
-    previous.forkDisabled === next.forkDisabled
+    previous.onForkMessage === next.onForkMessage
   )
 })
 
@@ -8378,10 +8378,8 @@ export function ChatView({
   const forkFromMessage = useCallback(
     async (message) => {
       if (!message || message.role !== 'assistant') return
-      if (running || remoteRunning) {
-        appendNotice('会话正在运行，等这一轮结束后再 Fork', 'error')
-        return
-      }
+      // 运行中也允许从已完成的消息分叉：脚注只挂在 done 的消息上，复制的是已落盘的
+      // 历史前缀，正在跑的那一轮在源会话里继续、读不到也写不到这个副本。
       const sessionId = sessionIdRef.current
       if (!sessionId) {
         appendNotice('发送第一条消息后才能分叉会话', 'error')
@@ -8391,7 +8389,11 @@ export function ChatView({
         text: String(message.text ?? ''),
         occurrenceFromEnd: assistantOccurrenceFromEnd(messagesRef.current, message.id),
         ...(Number.isFinite(message.finishedAt) ? { finishedAt: message.finishedAt } : {}),
-        ...(message.messageId ? { messageId: message.messageId } : {})
+        ...(message.messageId ? { messageId: message.messageId } : {}),
+        // 云端节点定位的主键之外再带上行序号：服务端按 id 找不到时按序号兜底
+        ...(Number.isFinite(message.historySeq) && message.historySeq > 0
+          ? { historySeq: Math.round(message.historySeq) }
+          : {})
       }
       try {
         const forked = await window.mica.chat.fork(sessionId, { fromMessage: target })
@@ -8404,7 +8406,7 @@ export function ChatView({
         )
       }
     },
-    [appendNotice, remoteRunning, running]
+    [appendNotice]
   )
 
   // 编辑中的消息从历史里消失（clear / compact / 恢复快照）时收起编辑框；
@@ -9275,7 +9277,6 @@ export function ChatView({
         onEditCancel={cancelMessageEdit}
         onEditSubmit={submitMessageEdit}
         onForkMessage={window.mica?.shareView ? undefined : forkFromMessage}
-        forkDisabled={running || remoteRunning}
         latestReply={message === lastReply}
       />
     )
@@ -9501,7 +9502,6 @@ export function ChatView({
                 <ChatPromptTimeline
                   key={nodeId}
                   prompts={promptMessages}
-                  transcript={transcriptMessages}
                   listRef={listRef}
                   onJump={navigateTranscript}
                   hasOlder={Boolean(loadedHistoryPage?.nextBefore)}

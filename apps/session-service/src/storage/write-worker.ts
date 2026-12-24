@@ -217,6 +217,8 @@ function writeError(id: number, error: unknown): void {
     status?: number
     code?: string
     details?: unknown
+    entity?: string
+    id?: string
     expected?: number
     actual?: number
     expectedRevision?: number
@@ -231,6 +233,10 @@ function writeError(id: number, error: unknown): void {
       status: value?.status,
       code: value?.code,
       details: value?.details,
+      // NotFoundError 的 entity/id 要过这条进程边界：丢了的话 HTTP 层就只剩
+      // 一句笼统的 404，客户端分不清缺的是会话还是消息（与读 worker 同一口径）。
+      entity: value?.entity,
+      entityId: value?.id,
       expected: value?.expected,
       actual: value?.actual,
       expectedRevision: value?.expectedRevision,

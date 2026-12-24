@@ -541,6 +541,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     grid-template-columns: 14px minmax(0, 1fr) auto;
     width: 100%;
     min-height: 32px;
+    /* 结果名可拖选复制；拖选松手不跳转，由行 onClick 拦截。 */
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   .settings-result[aria-selected='true'] {
@@ -1943,7 +1946,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     text-align: left;
     border-radius: var(--radius-md);
     cursor: pointer;
-    user-select: none;
+    /* 会话详情行是可读正文（预览 / 工具名 / 体积）：允许拖选复制，松手不打开详情。 */
+    -webkit-user-select: text;
+    user-select: text;
   }
 
   .conversation-row-head:hover {

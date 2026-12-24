@@ -58,6 +58,38 @@ describe('forkSessionSnapshot', () => {
     expect(fork).not.toHaveProperty('parentSessionId')
     expect(child.parentSessionId).toBe('parent')
   })
+
+  it('forks a running session from its last checkpoint without leaking run state', () => {
+    const source = {
+      version: 1,
+      revision: 7,
+      id: 'source',
+      title: 'Investigate issue',
+      cwd: '/tmp/project',
+      turnState: 'running',
+      awaitingInput: 'which option?',
+      snapshot: {
+        messages: [{ role: 'user', content: 'hello' }],
+        usageHistory: [{ usageId: 'u1' }],
+        lastUsage: { usageId: 'u1' },
+        activeTurn: { input: 'next question', committed: false },
+        activeThinking: { text: 'half thought' },
+        interruptedThinking: { text: 'stale thought' },
+        turnTimings: [{ turnKey: 'x' }]
+      }
+    }
+    const fork = forkSessionSnapshot(source, 'fork-id', '2026-02-01T00:00:00.000Z')
+    expect(fork.turnState).toBe('completed')
+    expect(fork).not.toHaveProperty('awaitingInput')
+    expect(fork.snapshot).not.toHaveProperty('activeTurn')
+    expect(fork.snapshot).not.toHaveProperty('activeThinking')
+    expect(fork.snapshot).not.toHaveProperty('interruptedThinking')
+    expect(fork.snapshot).not.toHaveProperty('turnTimings')
+    expect(fork.snapshot.messages).toEqual(source.snapshot.messages)
+    // 源会话原样保留在运行中：Fork 只读，不碰它。
+    expect(source.turnState).toBe('running')
+    expect(source.snapshot).toHaveProperty('activeTurn')
+  })
 })
 
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AlertCircle, File, Folder, Loader2, Search, Settings2, X } from 'lucide-react';
-import { Alert, ArcoAction, Input } from '@mica-config-ui/web';
+import { Alert, ArcoAction, clickCameFromTextSelection, Input, refocusPickerInputOnKeyDown } from '@mica-config-ui/web';
 import './desktop.css';
 
 export const card = { width: 640 };
@@ -49,6 +49,16 @@ export function Launcher({ api, onClose }) {
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
   const [status, setStatus] = useState(null);
+
+  // 结果行上拖选过之后焦点停在行上：下一次键入时才还给搜索框（松手时 focus 会清掉选区）。
+  useEffect(() => {
+    const onKey = (event) => {
+      const input = inputRef.current?.dom ?? null;
+      if (refocusPickerInputOnKeyDown(event, input, listRef.current)) event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const focusInput = useCallback(() => {
     if (openingRef.current) return;
@@ -317,9 +327,12 @@ export function Launcher({ api, onClose }) {
               data-result-index={index}
               title={item.path}
               className="global-search-row"
-              onMouseMove={() => setActive(index)}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
+              onMouseMove={(event) => {
+                if ((event.buttons & 1) === 0) setActive(index);
+              }}
+              onClick={(event) => {
+                // 文件名 / 路径可拖选复制，松手不打开。
+                if (clickCameFromTextSelection(event)) return;
                 setActive(index);
                 void openItem(item);
               }}

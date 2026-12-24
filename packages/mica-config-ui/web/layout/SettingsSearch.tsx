@@ -4,6 +4,7 @@ import { Input } from '../components/ArcoSettings.js';
 import { appIcons } from '../icons.js';
 import { SETTINGS_LABELS as L } from '../labels.js';
 import { searchSettings, type SettingResult } from '../settingsSearch.js';
+import { clickCameFromTextSelection, refocusPickerInputOnKeyDown } from '../textSelection.js';
 
 export function SettingsSearch({
   entries,
@@ -48,6 +49,15 @@ export function SettingsSearch({
   useEffect(() => {
     list.current?.children[selected]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [selected, query]);
+
+  // 结果行上拖选过之后焦点停在行上：下一次键入时才还给搜索框（松手时 focus 会清掉选区）。
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (refocusPickerInputOnKeyDown(event, input.current?.dom ?? null, list.current)) event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   function updateQuery(value: string) {
     setQuery(value);
@@ -96,7 +106,13 @@ export function SettingsSearch({
           <div className="settings-result-status" role="status">
             {results.length ? `${results.length} settings` : L.noResults}
           </div>
-          <div id={listId} ref={list} role="listbox" aria-label={L.results} className="settings-result-list">
+          <div
+            id={listId}
+            ref={list}
+            role="listbox"
+            aria-label={L.results}
+            className="settings-result-list"
+          >
             {results.map((result, index) => {
               const Icon = appIcons[result.section];
               return (
@@ -108,8 +124,11 @@ export function SettingsSearch({
                   tabIndex={-1}
                   aria-selected={index === selected}
                   className="nav-item settings-result"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => choose(result)}
+                  onClick={(event) => {
+                    // 结果名可拖选复制，松手不跳转。
+                    if (clickCameFromTextSelection(event)) return;
+                    choose(result);
+                  }}
                 >
                   <Icon size={14} aria-hidden="true" />
                   <span className="nav-label">{result.label}</span>

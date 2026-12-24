@@ -130,6 +130,9 @@
   border-radius: 4px;
   color: var(--color-fg-soft, var(--text-soft));
   cursor: default;
+  /* 文件名 / 路径可拖选复制；拖选松手不打开，由行 onClick 拦截。 */
+  -webkit-user-select: text;
+  user-select: text;
   transition:
     background-color 100ms ease,
     color 100ms ease;

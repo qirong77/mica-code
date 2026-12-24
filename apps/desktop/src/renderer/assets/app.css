@@ -802,6 +802,12 @@ body.is-resizing-sidebar {
 
 /* 在另一台电脑的窗口里，输入框上方的「运行电脑」按钮自己说明身份：
    主题色底 + 字重 600；本机窗口保持原来的灰色幽灵按钮。 */
+.composer-machine-trigger {
+  /* 电脑名也是可复制的文字：与 .mica-picker-row 同一套，拖选松手不开关面板（MachinePicker 侧拦截）。 */
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .main-chat .composer-machine-trigger.is-remote {
   background: var(--color-accent-subtle);
   color: var(--color-accent);
@@ -5287,6 +5293,9 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   color: var(--color-fg-soft);
   font-size: 13px;
   text-align: left;
+  /* 搜索结果行（文件名 / 路径 / 摘要）可拖选复制；拖选松手不打开结果，由行 onClick 拦截。 */
+  -webkit-user-select: text;
+  user-select: text;
   transition:
     background-color 100ms ease,
     color 100ms ease;
@@ -7182,14 +7191,9 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   to { opacity: 1; transform: none; }
 }
 
-.chat-prompt-preview, .chat-prompt-panel:not([hidden]) {
+.chat-prompt-panel:not([hidden]) {
   transform-origin: left center;
   animation: motion-prompt-in var(--motion-base) var(--ease-soft) backwards;
-}
-
-.chat-prompt-track:not(:hover) + .chat-prompt-anchor {
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-exit) var(--motion-fast);
 }
 
 .quick-pick-dialog,

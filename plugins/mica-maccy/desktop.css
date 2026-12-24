@@ -273,6 +273,9 @@
   border-radius: 6px;
   color: var(--color-fg-soft, var(--text-soft));
   cursor: default;
+  /* 剪贴条目本身就是要复制的文字：允许拖选；拖选松手不「用掉」这一条，由行 onClick 拦截。 */
+  -webkit-user-select: text;
+  user-select: text;
   transition:
     background-color 90ms ease,
     color 90ms ease;

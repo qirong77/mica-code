@@ -63,6 +63,8 @@ export { ArcoAction, ArcoPopover, ArcoProvider, ArcoTooltip } from './components
 /** Shared action-menu surface and rows for host popovers and iframe portals. */
 export { MenuList, MenuItem, MenuSeparator } from './components/ActionMenu.js';
 export type { MenuListProps, MenuItemProps } from './components/ActionMenu.js';
+/** 可点击行上的文字拖选：行动作在 onClick 侧调它判断这次点击是不是「拖选后松手」。 */
+export { clickCameFromTextSelection, hasTextSelectionWithin, refocusPickerInputOnKeyDown } from './textSelection.js';
 
 /**
  * 数据表：统计页的 By source / By session 与会话详情共用一份形态（表头可排序、按列宽

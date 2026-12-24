@@ -15,7 +15,7 @@ import {
   Type,
   X,
 } from 'lucide-react';
-import { Alert, ArcoAction, Button, Input, MenuItem, MenuList, MenuSeparator, Modal, Segmented } from '@mica-config-ui/web';
+import { Alert, ArcoAction, Button, clickCameFromTextSelection, Input, MenuItem, MenuList, MenuSeparator, Modal, Segmented } from '@mica-config-ui/web';
 import './desktop.css';
 
 /**
@@ -1228,17 +1228,19 @@ export function Launcher({ api }) {
                 data-image-id={item.kind === 'image' ? item.id : undefined}
                 className={`maccy-row${item.kind === 'image' ? ' is-image' : ''}`}
                 title={item.textPreview || label}
-                onMouseMove={() => {
+                onMouseMove={(event) => {
                   // 菜单开着时不动选中：否则在菜单底下划过一行，右侧预览会跟着跳。
-                  if (!menu) chooseIndex(index);
+                  // 拖选中（按钮按下）同样不动，免得高亮变化打断框选。
+                  if (!menu && (event.buttons & 1) === 0) chooseIndex(index);
                 }}
-                onMouseDown={(event) => event.preventDefault()}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   chooseIndex(index);
                   openMenu(item, event);
                 }}
                 onClick={(event) => {
+                  // 条目文字可拖选复制，松手不把这一条粘回目标应用。
+                  if (clickCameFromTextSelection(event)) return;
                   chooseIndex(index);
                   void selectItem(item, event.altKey ? (event.shiftKey ? 'plain' : 'paste') : 'default');
                 }}

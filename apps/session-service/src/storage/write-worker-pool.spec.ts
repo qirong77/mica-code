@@ -31,6 +31,12 @@ describe('session write worker', () => {
         status: 409,
         code: 'revision_conflict',
       })
+      // NotFoundError 的 entity/id 必须过写进程边界：HTTP 层靠它说清缺的是会话还是消息。
+      await expect(writer.request('forkSession', 'missing-session', {})).rejects.toMatchObject({
+        name: 'NotFoundError',
+        entity: 'session',
+        id: 'missing-session',
+      })
     } finally {
       await reads.close()
       await writer.close()

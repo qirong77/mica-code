@@ -9,7 +9,7 @@ import {
   IconUserCircle,
   IconX
 } from '@tabler/icons-react'
-import { ArcoAction, Input, MenuItem, MenuList, PluginIcon, Select } from '@mica-config-ui/web'
+import { ArcoAction, clickCameFromTextSelection, Input, MenuItem, MenuList, PluginIcon, refocusPickerInputOnKeyDown, Select } from '@mica-config-ui/web'
 import { highlightedModelId, modelTriggerLabel, resolveEffortPanel } from './chat-model-identity'
 import { beginSheetDrag } from './sheet-drag'
 
@@ -239,6 +239,16 @@ export function ComposerModelPicker({
   const panelRef = useRef(null)
   const searchRef = useRef(null)
   const modelListRef = useRef(null)
+  // 模型行上拖选过之后焦点停在行上：下一次键入时才还给搜索框（松手时 focus 会清掉选区）。
+  useEffect(() => {
+    if (!open) return undefined
+    const onKey = (event) => {
+      const input = searchRef.current?.dom ?? searchRef.current
+      if (refocusPickerInputOnKeyDown(event, input, modelListRef.current)) event.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
   const hovering = useRef(false)
   const [query, setQuery] = useState('')
   const [activeId, setActiveId] = useState(value || '')
@@ -448,7 +458,12 @@ export function ComposerModelPicker({
                     onKeyDown={onSearchKeyDown}
                   />
                 </div>
-                <div ref={modelListRef} className="composer-model-panel-list" role="listbox" aria-label="模型">
+                <div
+                  ref={modelListRef}
+                  className="composer-model-panel-list"
+                  role="listbox"
+                  aria-label="模型"
+                >
                   {models.length ? (
                     groups.map((group) => (
                       <div key={group.value} className="composer-model-panel-group">
@@ -469,7 +484,7 @@ export function ComposerModelPicker({
                               data-active={active}
                               title={model.value}
                               onPointerMove={(event) => {
-                                if (event.pointerType === 'touch' || active) return
+                                if (event.pointerType === 'touch' || active || (event.buttons & 1) !== 0) return
                                 hovering.current = true
                                 setActiveId(model.value)
                               }}
@@ -477,7 +492,11 @@ export function ComposerModelPicker({
                                 hovering.current = false
                                 setActiveId(model.value)
                               }}
-                              onClick={() => choose(model.value)}
+                              onClick={(event) => {
+                                // 模型名可拖选复制，松手不切换模型。
+                                if (clickCameFromTextSelection(event)) return
+                                choose(model.value)
+                              }}
                             >
                               <span className="composer-model-panel-row-label">{model.label}</span>
                               {selected && <IconCheck size={13} />}
@@ -509,7 +528,10 @@ export function ComposerModelPicker({
                         // 那个值），中文说明只放悬停提示——两处都写会让人对不上请求里的参数。
                         title={EFFORT_LABELS[level] || level}
                         // 高亮的就是当前模型时只改档位；悬停在别的模型上就把那一行一起定下来。
-                        onClick={() => onSelectEffort?.(level, sideModel === value ? undefined : sideModel)}
+                        onClick={(event) => {
+                          if (clickCameFromTextSelection(event)) return
+                          onSelectEffort?.(level, sideModel === value ? undefined : sideModel)
+                        }}
                       >
                         <span className="composer-model-panel-row-label">{level}</span>
                         {level === sideEffort && <IconCheck size={13} />}

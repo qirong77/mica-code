@@ -10,7 +10,7 @@ import type {
   SessionContents,
   SessionUsageContents,
 } from '../storage/types.js';
-import { forkMessageId, metadataInput, parentId, revision, sessionId, usageInput, writerInput } from './lifecycle-input.js';
+import { forkMessageId, forkSeq, metadataInput, parentId, revision, sessionId, usageInput, writerInput } from './lifecycle-input.js';
 import type { UsagePageInput } from '../storage/usage.js';
 import { invalid, notFound, type SessionRepository, type SessionListQuery, type MutationContext } from './ports.js';
 import { localSessionReads, type SessionReadRepository } from './read-repository.js';
@@ -602,6 +602,7 @@ export class StorageRepositoryAdapter implements SessionRepository {
       ...metadataInput(body),
       expectedRevision: body.expectedRevision === undefined ? undefined : revision(body.expectedRevision),
       ...(body.fromMessageId === undefined ? {} : { fromMessageId: forkMessageId(body.fromMessageId) }),
+      ...(body.fromSeq === undefined ? {} : { fromSeq: forkSeq(body.fromSeq) }),
     };
     return this.files.exclusive(async () => {
       const value = summary(this.repo.forkSession(id, input));

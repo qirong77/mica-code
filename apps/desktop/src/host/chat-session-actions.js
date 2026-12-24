@@ -16,6 +16,13 @@ export function forkSessionSnapshot(session, id, now = new Date().toISOString())
   // 聊天状态栏的 ctx / tokens 需要它。
   snapshot.usageHistory = []
   snapshot.subagentUsageHistory = []
+  // 源会话运行中被 Fork 时，副本不能带走半截的运行态：activeTurn 是源轮次的
+  // 进行中输入，activeThinking 是还没说完的思考，留下来会让副本一打开就像
+  // 自己也卡在同一轮里。turnTimings 记录的是源会话跑过的轮次，Fork 同样清空。
+  delete snapshot.activeTurn
+  delete snapshot.activeThinking
+  delete snapshot.interruptedThinking
+  delete snapshot.turnTimings
   const fork = {
     ...session,
     id,
@@ -29,6 +36,7 @@ export function forkSessionSnapshot(session, id, now = new Date().toISOString())
   }
   // 手动 Fork 只复制上下文。即使源会话是子会话，新会话也能独立拖动排序。
   delete fork.parentSessionId
+  delete fork.awaitingInput
   return fork
 }
 

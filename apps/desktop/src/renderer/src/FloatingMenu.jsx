@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArcoAction } from '@mica-config-ui/web'
+import { ArcoAction, clickCameFromTextSelection } from '@mica-config-ui/web'
 
 /**
  * 悬浮菜单的壳与行。资源管理器、源代码管理、Git 变更树都用它，样式因此天然一致
@@ -71,8 +71,12 @@ export function MenuItem({ icon: Icon, label, hint, title, danger, disabled, onC
       disabled={disabled}
       title={title}
       tone={danger ? 'danger' : undefined}
-      className="flex h-7 w-full items-center gap-2 px-2 mica-arco-row text-left text-[13px]"
-      onClick={onClick}
+      className="flex h-7 w-full items-center gap-2 px-2 mica-arco-row text-left text-[13px] select-text"
+      onClick={(event) => {
+        // 菜单行文字可拖选，松手不执行动作。
+        if (clickCameFromTextSelection(event)) return
+        onClick?.(event)
+      }}
     >
       {/* 图标槽固定占位：插件给的条目没有图标名，少一个图标不该让行高或缩进变样，
           更不该让整份菜单崩掉。 */}
