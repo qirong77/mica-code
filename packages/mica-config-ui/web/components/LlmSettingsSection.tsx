@@ -153,10 +153,10 @@ export function LlmSettingsSection({
       ) : (
         <>
           <SettingRow
+            required
             label={
               <>
                 服务商
-                <span className="plugin-setting-required">必填</span>
                 {overridden(overrides, 'provider') ? <span className="session-plugin-tag">仅本会话</span> : null}
               </>
             }
@@ -197,10 +197,10 @@ export function LlmSettingsSection({
           </SettingRow>
 
           <SettingRow
+            required
             label={
               <>
                 模型
-                <span className="plugin-setting-required">必填</span>
                 {overridden(overrides, 'model') ? <span className="session-plugin-tag">仅本会话</span> : null}
               </>
             }

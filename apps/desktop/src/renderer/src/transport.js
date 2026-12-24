@@ -6,7 +6,7 @@
  * 少数调用按「页面所在的机器 ≠ 运行时所在的机器」降级：
  * - 剪贴板 / 打开外链由浏览器自己做（运行时拿不到用户的剪贴板，也打不开用户的浏览器）
  * - 窗口聚焦/可见状态由 `document.visibilityState` + focus/blur 推导
- * - 系统文件夹选择器只有运行时能开：纯浏览器宿主会回 error，由调用方明确提示不可用
+ * - 系统文件夹选择器只有运行时能开：纯浏览器宿主会回 error，由 CwdPicker 在面板里提示
  */
 
 import { SESSION_CONTEXT_UPDATED_EVENT } from '@packages/mica-config-ui/web/contextView.js'
@@ -693,7 +693,7 @@ function createWebApi(env) {
       // 路径点击要先知道目标是文件还是目录（页面侧没有文件系统）
       stat: (path) => invoke('files:stat', { path }),
       // 系统原生的目录面板（macOS 的 sheet 由主进程开）。纯浏览器里没有，
-      // 回 `{ canceled: true, error }`，调用方明确提示不可用。
+      // 回 `{ canceled: true, error }`，CwdPicker 在面板里提示不可用。
       pickDirectory: (options = {}) => invoke('files:pick-directory', options),
       write: (path, content, expectedVersion) =>
         invoke('files:write', { path, content, expectedVersion }),

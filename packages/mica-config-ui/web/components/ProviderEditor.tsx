@@ -172,7 +172,7 @@ export function ProviderEditor({
 
       {open ? (
         <div className="entry-row-body">
-          <SettingRow label="名称" hint="会话里按这个名字引用" error={errorFor('id')}>
+          <SettingRow label="名称" required hint="会话里按这个名字引用" error={errorFor('id')}>
             <Input
               error={Boolean(errorFor('id'))}
               value={fields.id}
@@ -194,7 +194,7 @@ export function ProviderEditor({
             />
           </SettingRow>
 
-          <SettingRow label="API Base" error={errorFor('api_base')}>
+          <SettingRow label="API Base" required error={errorFor('api_base')}>
             <Input
               error={Boolean(errorFor('api_base'))}
               value={fields.apiBase}

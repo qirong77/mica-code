@@ -225,7 +225,7 @@ export const dialog = {
   },
   async showOpenDialog() {
     // 纯 Web 运行时没有原生面板：由 `files:pick-directory` 回 `error`，
-    // 调用方明确提示不可用，不再提供自绘目录浏览。
+    // CwdPicker 在面板里提示不可用，不再提供自绘目录浏览。
     return { canceled: true, filePaths: [] }
   }
 }

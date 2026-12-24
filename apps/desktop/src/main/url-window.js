@@ -12,6 +12,11 @@
  *
  * 用户点关闭不销毁窗口，只是隐藏；默认四小时没人再打开它才真正销毁（`window-retention.js`
  * 的 `URL_WINDOW_RETENTION_MS`）。应用退出时全部收掉。
+ *
+ * 「运行电脑」弹窗里再选一台电脑时，页面没有客户端桥，只能用 `location.assign` 切过去。
+ * 那种同源根路径、换了 `remoteMachine` 的导航由这里在 `will-navigate` 拦下交给
+ * `onMachineSwitch`：外壳改为聚焦目标机器已有的窗口（本机主窗口或那台电脑的弹窗），
+ * 当前弹窗留在后台原样保活、不重载——来回切机器是换显示，不是把当前这扇窗换掉内容。
  */
 
 import { URL_WINDOW_RETENTION_MS, retainHiddenWindow } from './window-retention.js'
@@ -23,6 +28,7 @@ export function createUrlWindows({
   BrowserWindow,
   backgroundColor,
   openExternal = null,
+  onMachineSwitch = null,
   onError = console.warn,
   isQuitting = () => false,
   retentionMs = URL_WINDOW_RETENTION_MS,
@@ -86,6 +92,13 @@ export function createUrlWindows({
     win.webContents.setWindowOpenHandler((details) => {
       if (openExternal && /^(https?:|mailto:)/i.test(details.url)) openExternal(details.url)
       return { action: 'deny' }
+    })
+    // 换机器导航：只有「运行电脑」弹窗（入口带 `remoteMachine`）拦得下，普通地址的窗
+    // 照常导航。页面内 `pushState` 不走这里，同台机器的整页跳转（带回自己的
+    // `remoteMachine`）也不是换机器，都放行原样加载。
+    win.webContents.on('will-navigate', (event, target) => {
+      if (!onMachineSwitch || !machineSwitchFrom(state.entry, target)) return
+      if (onMachineSwitch(target, win)) event.preventDefault()
     })
     load(win, url)
     return win
@@ -192,6 +205,37 @@ function sameSite(current, target) {
  */
 function windowKey(url) {
   const parsed = new URL(url)
-  const machineId = parsed.searchParams.get('remoteMachine')?.trim()
+  const machineId = remoteMachineIdOf(url)
   return machineId ? `${parsed.origin}|remote:${machineId}` : parsed.origin
+}
+
+/** 地址里带的运行电脑 id；只是给显示/窗口身份用的显示名参数不在这里认。 */
+export function remoteMachineIdOf(url) {
+  try {
+    return new URL(url).searchParams.get('remoteMachine')?.trim() || ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 这次同源跳转是不是「换一台电脑」：目标与入口同一 origin、落在根路径、且
+ * `remoteMachine` 与入口那台不同（目标没带该参数就是回本机）。
+ *
+ * 只认根路径：页面里带会话参数的整页跳转、分享页之类都不是选机器，放行原样加载，
+ * 不能把它们劫成聚焦别的窗口。
+ */
+function machineSwitchFrom(entry, target) {
+  const from = new URL(entry)
+  const fromId = from.searchParams.get('remoteMachine')?.trim()
+  if (!fromId) return false
+  let to
+  try {
+    to = new URL(target)
+  } catch {
+    return false
+  }
+  if (to.origin !== from.origin) return false
+  if (to.pathname !== '/' && to.pathname !== '/index.html') return false
+  return (to.searchParams.get('remoteMachine')?.trim() || '') !== fromId
 }

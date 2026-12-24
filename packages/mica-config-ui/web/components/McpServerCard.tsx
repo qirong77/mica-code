@@ -110,6 +110,7 @@ export function McpServerCard({
 
           <SettingRow
             label="名称"
+            required
             htmlFor={`mcp-name-${index}`}
             hint="mcpServers 里的名称；会话里按它给工具加前缀。"
             error={errorFor('name')}
@@ -146,6 +147,7 @@ export function McpServerCard({
             <>
               <SettingRow
                 label="命令"
+                required
                 htmlFor={`mcp-command-${index}`}
                 hint="可执行文件，例如 npx / uvx / node。"
                 error={errorFor('command')}
@@ -237,6 +239,7 @@ export function McpServerCard({
 
               <SettingRow
                 label="地址"
+                required
                 htmlFor={`mcp-url-${index}`}
                 hint="MCP 端点，例如 http://127.0.0.1:8787/plugin/<id>/mcp。"
                 error={errorFor('url')}

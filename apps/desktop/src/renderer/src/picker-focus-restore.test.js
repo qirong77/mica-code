@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 const source = (name) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8')
 
 const app = source('App.jsx')
+const cwdPicker = source('CwdPicker.jsx')
 const branchPicker = source('BranchPicker.jsx')
 const gitComparePicker = source('GitComparePicker.jsx')
 
@@ -14,13 +15,20 @@ const gitComparePicker = source('GitComparePicker.jsx')
  * 判成键盘焦点，按钮上挂着一圈蓝框直到点别处才灭。取消（Esc / 点遮罩）才还焦点。
  */
 describe('picker focus restore', () => {
-  it('does not refocus the branch trigger after a selection', () => {
+  it('does not refocus the cwd / branch trigger after a selection', () => {
+    const cwdClose = app.slice(
+      app.indexOf('const closeCwdPicker ='),
+      app.indexOf('const setCollapsed =', app.indexOf('const closeCwdPicker ='))
+    )
     const branchClose = app.slice(
       app.indexOf('const closeBranchPicker ='),
-      app.indexOf('const dismissBranchPicker =')
+      app.indexOf('const closeCwdPicker =')
     )
-    expect(branchClose).toContain('if (options?.applied) return')
-    expect(branchClose).toContain('requestAnimationFrame(() =>')
+    for (const close of [cwdClose, branchClose]) {
+      expect(close).toContain('if (options?.applied) return')
+      expect(close).toContain('requestAnimationFrame(() =>')
+    }
+    expect(cwdPicker).toContain('onClose({ applied: true })')
     expect(branchPicker).toContain('onClose({ applied: true })')
   })
 

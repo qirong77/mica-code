@@ -1,4 +1,4 @@
-import { normalizeCwd } from './cwd-path'
+import { normalizeCwd } from './cwd-recents'
 
 export function uid(prefix) {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`

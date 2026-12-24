@@ -12,13 +12,13 @@ class FakeWindow extends EventEmitter {
     this.visible = false
     this.focused = false
     this.urls = []
-    this.webContents = {
+    this.webContents = Object.assign(new EventEmitter(), {
       url: '',
       setWindowOpenHandler: (handler) => {
         this.windowOpenHandler = handler
       },
       getURL: () => this.webContents.url
-    }
+    })
   }
 
   async loadURL(url) {
@@ -66,9 +66,21 @@ class FakeWindow extends EventEmitter {
   emitReady() {
     this.emit('ready-to-show')
   }
+
+  /** 模拟页面 `location.assign`：返回的事件能看出这次导航有没有被外壳拦下。 */
+  navigate(target) {
+    const event = {
+      prevented: false,
+      preventDefault() {
+        this.prevented = true
+      }
+    }
+    this.webContents.emit('will-navigate', event, target)
+    return event
+  }
 }
 
-function fixture({ isQuitting = () => false } = {}) {
+function fixture({ isQuitting = () => false, onMachineSwitch } = {}) {
   const created = []
   let now = 0
   let sequence = 0
@@ -84,6 +96,7 @@ function fixture({ isQuitting = () => false } = {}) {
     BrowserWindow: Window,
     backgroundColor: () => '#101010',
     openExternal: (url) => external.push(url),
+    onMachineSwitch,
     onError: () => {},
     isQuitting,
     schedule: (callback, ms) => {
@@ -176,6 +189,103 @@ test('keeps one window per remote computer instead of reusing the same origin', 
   const again = controller.open(`${base}?remoteMachine=machine-a&remoteMachineName=Studio`)
   assert.equal(again, first)
   assert.equal(first.visible, true)
+})
+
+test('a computer popup switching machines hands the target to the shell instead of reloading itself', () => {
+  const switches = []
+  const { controller } = fixture({
+    onMachineSwitch: (target) => {
+      switches.push(target)
+      return true
+    }
+  })
+  const base = 'http://127.0.0.1:8787/'
+  const entry = `${base}?remoteMachine=machine-b&remoteMachineName=Travel`
+  const win = controller.open(entry)
+  win.emitReady()
+
+  // 在 B 里选 A：页面没有客户端桥，只能 `location.assign` 切地址；拦下后交给外壳聚焦 A，
+  // B 这扇窗不重载、不隐藏、不销毁。
+  const toA = `${base}?remoteMachine=machine-a&remoteMachineName=Studio`
+  assert.equal(win.navigate(toA).prevented, true)
+  assert.deepEqual(switches, [toA])
+  assert.deepEqual(win.urls, [entry])
+  assert.equal(win.destroyed, false)
+  assert.equal(win.visible, true)
+
+  // 回到 A 里再选 B：同一扇窗端回来，入口没变所以不重载。
+  win.visible = false
+  win.focused = false
+  const again = controller.open(entry)
+  assert.equal(again, win)
+  assert.equal(win.visible, true)
+  assert.equal(win.focused, true)
+  assert.deepEqual(win.urls, [entry])
+})
+
+test('a computer popup going back to the bare local page is also a machine switch', () => {
+  const switches = []
+  const { controller } = fixture({
+    onMachineSwitch: (target) => {
+      switches.push(target)
+      return true
+    }
+  })
+  const base = 'http://127.0.0.1:8787/'
+  const win = controller.open(`${base}?remoteMachine=machine-b&remoteMachineName=Travel`)
+  win.emitReady()
+
+  assert.equal(win.navigate(base).prevented, true)
+  assert.deepEqual(switches, [base])
+  assert.deepEqual(win.urls, [`${base}?remoteMachine=machine-b&remoteMachineName=Travel`])
+})
+
+test('machine switching leaves same-computer, non-root and cross-origin navigations alone', () => {
+  const switches = []
+  const { controller } = fixture({
+    onMachineSwitch: (target) => {
+      switches.push(target)
+      return true
+    }
+  })
+  const base = 'http://127.0.0.1:8787/'
+  const win = controller.open(`${base}?remoteMachine=machine-b&remoteMachineName=Travel`)
+  win.emitReady()
+
+  // 同一台机器的整页跳转（带回自己的 remoteMachine）照常加载。
+  assert.equal(win.navigate(`${base}?session=one&remoteMachine=machine-b`).prevented, false)
+  // 不是根路径的同源跳转（分享页等）不是选机器。
+  assert.equal(win.navigate(`${base}share?session=one`).prevented, false)
+  // 别的 origin 上带 remoteMachine 与这扇窗无关。
+  assert.equal(win.navigate('http://127.0.0.1:9999/?remoteMachine=machine-a').prevented, false)
+  assert.deepEqual(switches, [])
+})
+
+test('only computer popups switch machines, and only when the shell handles it', () => {
+  const switches = []
+  const tracked = {
+    onMachineSwitch: (target) => {
+      switches.push(target)
+      return true
+    }
+  }
+  const base = 'http://127.0.0.1:8787/'
+
+  // 普通地址的窗没有「当前是哪台电脑」，同源跳转照常。
+  const plain = fixture(tracked)
+  const plainWin = plain.controller.open('https://example.com/')
+  assert.equal(plainWin.navigate('https://example.com/?remoteMachine=machine-a').prevented, false)
+
+  // 没有接线时（旧调用方）换机器导航也不拦，回退成原来的页面内导航。
+  const unwired = fixture()
+  const unwiredWin = unwired.controller.open(`${base}?remoteMachine=machine-b`)
+  assert.equal(unwiredWin.navigate(`${base}?remoteMachine=machine-a`).prevented, false)
+
+  // 外壳说接不住（本机页面还没就绪）时也不拦。
+  const refused = fixture({ onMachineSwitch: () => false })
+  const refusedWin = refused.controller.open(`${base}?remoteMachine=machine-b`)
+  assert.equal(refusedWin.navigate(`${base}?remoteMachine=machine-a`).prevented, false)
+  assert.deepEqual(switches, [])
 })
 
 test('navigates back to the entry when the window left the site', () => {

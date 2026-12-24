@@ -137,6 +137,7 @@ function renderField({ plugin, field, running, savingKey, onSave }) {
   return (
     <SettingRow
       key={field.key}
+      required={Boolean(field.required)}
       label={
         <>
           {field.label}

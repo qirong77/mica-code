@@ -74,7 +74,7 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
   return (
     <Modal title="添加服务商" onClose={onCancel}>
       <div className="dialog-form add-provider-form">
-        <SettingRow label="名称" hint="会话里按这个名字引用" error={attempted ? errors.id : undefined}>
+        <SettingRow label="名称" required hint="会话里按这个名字引用" error={attempted ? errors.id : undefined}>
           <Input
             ref={nameInput}
             error={Boolean(attempted && errors.id)}
@@ -87,7 +87,7 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
           />
         </SettingRow>
 
-        <SettingRow label="API Base" error={attempted ? errors.apiBase : undefined}>
+        <SettingRow label="API Base" required error={attempted ? errors.apiBase : undefined}>
           <Input
             ref={baseInput}
             error={Boolean(attempted && errors.apiBase)}

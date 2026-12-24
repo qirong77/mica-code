@@ -8,7 +8,7 @@
  * - `{ path }`：用户选了目录（可能是深层目录，apply 前仍要自己校验一次）
  * - `{ canceled: true }`：用户点了取消，调用方什么都不该做
  * - `{ canceled: true, error }`：这里根本没有原生面板（纯浏览器 / 远程页面），
- *   调用方明确提示不可用，不再退回任何自绘目录选择器
+ *   由 CwdPicker 在面板里提示不可用，不再退回任何自绘目录选择器
  */
 export async function pickDirectory({ title, defaultPath } = {}) {
   const pick = globalThis.window?.mica?.files?.pickDirectory

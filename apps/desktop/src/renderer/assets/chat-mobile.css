@@ -647,6 +647,14 @@
   font-size: 13px;
 }
 
+.quick-pick-dialog[data-mobile] .quick-pick-section {
+  padding: 10px 12px 4px;
+}
+
+.quick-pick-dialog[data-mobile] .quick-pick-section-title {
+  font-size: 12px;
+}
+
 .quick-pick-dialog[data-mobile] .quick-pick-empty {
   padding: 24px 12px;
   font-size: 14px;
@@ -680,11 +688,23 @@
   font-size: 12px;
 }
 
-.quick-pick-dialog[data-mobile] .quick-pick-status {
+.quick-pick-dialog[data-mobile] :is(.quick-pick-foot, .quick-pick-status) {
   min-height: 48px;
   padding: 8px 12px;
   gap: 8px;
   font-size: 12px;
+}
+
+.quick-pick-dialog[data-mobile] .quick-pick-foot input {
+  height: 42px !important;
+}
+
+.quick-pick-dialog[data-mobile] .quick-pick-foot .arco-btn {
+  height: 42px !important;
+  min-width: 52px;
+  padding-inline: 12px !important;
+  font-size: 14px !important;
+  flex: none;
 }
 
 /* 键盘快捷键提示在触屏上没有意义；分支列表底部只留仓库路径。 */

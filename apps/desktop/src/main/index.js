@@ -47,14 +47,14 @@ import {
 import { readDisabledPluginIds, resolvePluginStatePath } from '@packages/mica-plugin/PluginState.js'
 import { createPluginLaunchers } from './plugin-launchers.js'
 import { EDITOR_WINDOW_CHANNEL, createEditorWindows, resolveEditorTarget } from './editor-window.js'
-import { createUrlWindows } from './url-window.js'
+import { createUrlWindows, remoteMachineIdOf } from './url-window.js'
 import { attachDevToolsShortcut } from './devtools-shortcut.js'
 import {
   CLIENT_CONTEXT_CHANNEL,
   createClientContextHandler,
   isClientSenderAllowed
 } from './client-context.js'
-import { resolveMicaHome } from '@packages/mica-config/index.js'
+import { readMachineSelfIds, resolveMicaHome } from '@packages/mica-config/index.js'
 import { readPluginData, writePluginData } from '../host/plugin-data-store.js'
 import { retainHiddenWindow } from './window-retention.js'
 import { PAGE_STATE_PROBE, createBootGuard, shouldReloadRenderer } from './page-boot.js'
@@ -203,6 +203,9 @@ const urlWindows = createUrlWindows({
   backgroundColor: windowBackgroundColor,
   isQuitting: () => quitting,
   openExternal: (url) => shell.openExternal(url),
+  // 「运行电脑」弹窗没有客户端桥，选机器只能 `location.assign` 同源切地址；外壳在这里
+  // 把它改成聚焦目标机器已有的窗口，源弹窗原样留在后台。
+  onMachineSwitch: (target) => focusMachineWindow(target),
   onError: (error) =>
     logger('main').warn('url-window', {
       code: /^ERR_[A-Z0-9_]+$/.test(error?.code || '') ? error.code : 'load_failed'
@@ -634,6 +637,25 @@ function syncWindowServer(state, target) {
 function backToLocalPage(state) {
   if (!localPageUrl) return
   presentWindow(localWindow() || createWindow(localPageUrl, { primary: true }), state)
+}
+
+/**
+ * 「运行电脑」弹窗里选了另一台电脑：聚焦那台已有的窗口，不重载当前弹窗。
+ *
+ * 目标没带 `remoteMachine`、或带的是本机身份（`machine.json` 的当前/历史 id，与会话服务
+ * 登记里那台的 id 同源）时回到本机窗口；其余机器走普通 URL 窗口的「一台一扇」复用，
+ * 已开着就端到前面、同一入口不重载。源弹窗不隐藏、不销毁，之后在任一台机器上再选它
+ * 都能直接端回来。返回 false 交回页面自己导航（本机页面还没就绪时）。
+ */
+function focusMachineWindow(target) {
+  const machineId = remoteMachineIdOf(target)
+  if (!machineId || readMachineSelfIds().includes(machineId.toLowerCase())) {
+    if (!localPageUrl) return false
+    presentWindow(localWindow() || createWindow(localPageUrl, { primary: true }), lastFocusedWindow)
+    return true
+  }
+  urlWindows.open(target)
+  return true
 }
 
 /* ---------------------------------------------------------------- 原生体验 */

@@ -371,6 +371,8 @@ export function SettingsGroup({ title, description, actions, children, settingId
 type SettingRowProps = {
   settingId?: string;
   label: ReactNode;
+  /** 必填字段：标签前画 Arco Form 的红色星号，语义由校验错误文案承担，星号只是视觉标记。 */
+  required?: boolean;
   /** 控件下方的补充说明，只在真的能解释「填什么」时用。 */
   hint?: ReactNode;
   /** 给控件一个 id，标签才能点进输入框。 */
@@ -382,12 +384,24 @@ type SettingRowProps = {
 };
 
 /**
- * 一行设置：左标签右控件。
+ * 一行设置：Arco Form 横排——标签列右对齐、控件在右，说明（extra）与报错（message）
+ * 都跟在控件下方 12px。宽字段与弹窗内用竖排（见 styles.css `.is-wide` /
+ * `.dialog-form`）：标签回左边压在控件上面，和 Arco 的 vertical 布局一致。
  *
- * 说明放在控件下方而不是标签下方：标签列只有 150px 宽，一句说明在那里会折成三行，
+ * 说明默认放在控件下方而不是标签下方：标签列只有 150px 宽，一句说明在那里会折成三行，
  * 行高被撑开、标签也失去对齐；放到控件下方就能用整行宽度，读起来是「这个输入框的注解」。
+ * 例外是上下排的宽字段：控件本身很高，说明跟到控件下面要滚过去才看得到，所以留在标签下。
  */
-export function SettingRow({ label, hint, htmlFor, error, wide = false, children, settingId }: SettingRowProps) {
+export function SettingRow({
+  label,
+  required = false,
+  hint,
+  htmlFor,
+  error,
+  wide = false,
+  children,
+  settingId,
+}: SettingRowProps) {
   const LabelTag = htmlFor ? 'label' : 'span';
   return (
     <div
@@ -397,6 +411,11 @@ export function SettingRow({ label, hint, htmlFor, error, wide = false, children
     >
       <div className="setting-row-label">
         <LabelTag className="setting-row-name" {...(htmlFor ? { htmlFor } : {})}>
+          {required ? (
+            <span className="setting-row-required" aria-hidden="true">
+              *
+            </span>
+          ) : null}
           {label}
         </LabelTag>
         {/* 上下排时说明跟标签在一起：放到控件下方就跑到高控件后面去了，看不到。 */}

@@ -841,9 +841,10 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 4px;
   }
 
-  /* ---- 设置分组：一块面 + 若干「标签 / 控件」行 -------------------------- */
-  /* 组是一块面，行只有分隔线。以前的写法把每个字段都包成卡片，页面读起来像一堆
-     等高的方块：分不出哪些字段属于同一件事，也看不出谁是重点。 */
+  /* ---- 设置分组：Arco Form 的「卡片 + 表单项」-------------------------- */
+  /* 组是一块面，项与项之间不画分隔线，靠 Arco Form 的 20px 项间距把字段分组呼吸开。
+     以前的做法是每行一条 hairline + 10px 内边距，页面读起来像一张密表：字段挤成一团、
+     分不出重点。标签改成 Arco 横排的样子：固定列、右对齐、14px，与控件第一行对齐。 */
   .settings-group {
     min-width: 0;
     overflow: hidden;
@@ -857,7 +858,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     align-items: flex-start;
     justify-content: space-between;
     gap: 16px;
-    padding: 13px 16px 12px;
+    padding: 16px 20px 2px;
   }
 
   .settings-group-copy {
@@ -889,78 +890,79 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 8px;
   }
 
+  /* 表单项的左右内边距归分组：行本身不再带内边距，间距统一由项的 margin-bottom 给。 */
   .settings-group-body {
-    border-top: 1px solid var(--line-soft);
+    padding: 14px 20px 20px;
   }
 
-  /* 分组里直接放的提示条（配置不完整、保存失败）：与行内容左右对齐，别贴着边框。 */
+  /* 分组里直接放的提示条（配置不完整、保存失败）：与表单项同宽，别贴着边框。 */
   .settings-group > .plugin-health,
   .settings-group > .ui-alert {
-    margin: 0 16px 12px;
+    margin: 0 20px 16px;
   }
 
   .setting-row {
     display: grid;
     grid-template-columns: 150px minmax(0, 1fr);
     align-items: start;
-    gap: 8px 18px;
-    padding: 10px 16px;
+    /* Arco Form 横排：标签列与控件之间 16px，表单项之间 20px，不画行分隔线。 */
+    gap: 16px;
+    margin-bottom: 20px;
+    padding: 0;
   }
 
-  /* 窄容器（抽屉里的嵌入面板、手机）改单列：150px 的标签列会把控件挤成一条缝，
-     口令框这种连自己填了什么字都看不见。按容器宽度折，不按视口——同一页既可能在
-     整窗里，也可能在 340px 的抽屉里。 */
-  @container page (max-width: 460px) {
-    .setting-row {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 6px;
-    }
-
-    .setting-row .setting-row-label {
-      padding-top: 0;
-    }
-  }
-
-  .setting-row + .setting-row {
-    border-top: 1px solid var(--line-soft);
+  .setting-row:last-child {
+    margin-bottom: 0;
   }
 
   .setting-row.is-wide {
     grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
+    /* Arco 竖排：标签压在控件上方，间距 8px。 */
+    gap: 8px;
   }
 
   .setting-row-label {
     display: grid;
     gap: 2px;
     min-width: 0;
-    /* 与控件第一行文字对齐：标签块自带 3px 上边距，输入框才不会显得比标签高半行 */
-    padding-top: 6px;
+    /* Arco 横排标签右对齐；14px 字在 28px 高控件前对齐第一行文字：
+       (28 - 14×1.45) / 2 ≈ 4px。 */
+    padding-top: 4px;
+    text-align: right;
   }
 
   .setting-row.is-wide .setting-row-label {
     padding-top: 0;
     gap: 3px;
+    text-align: left;
   }
 
   .setting-row-name {
     color: var(--text-soft);
-    font-size: var(--text-aux);
-    font-weight: 500;
+    font-size: var(--text-body);
+    font-weight: 400;
     line-height: 1.45;
+  }
+
+  /* Arco Form 的必填星号：红色、比标签小一档，贴在标签文字前面。 */
+  .setting-row-required {
+    margin-right: 4px;
+    color: var(--red);
+    font-size: var(--text-aux);
+    line-height: 1;
   }
 
   .setting-row-hint {
     color: var(--text-soft);
     font-size: var(--text-aux);
-    line-height: 1.6;
+    line-height: 1.5715;
     overflow-wrap: anywhere;
   }
 
   .setting-row-control {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
   }
 
@@ -973,8 +975,42 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .setting-row-error {
     color: var(--red);
-    font-size: 11.5px;
-    line-height: 1.45;
+    font-size: var(--text-aux);
+    line-height: 1.5715;
+  }
+
+  /* 窄容器（抽屉里的嵌入面板、手机）改单列：150px 的标签列会把控件挤成一条缝，
+     口令框这种连自己填了什么字都看不见。折成 Arco 竖排——标签回左边压在控件上方。
+     按容器宽度折，不按视口——同一页既可能在整窗里，也可能在 340px 的抽屉里。 */
+  @container page (max-width: 460px) {
+    .setting-row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+
+    .setting-row .setting-row-label {
+      padding-top: 0;
+      text-align: left;
+    }
+  }
+
+  /* 弹窗里是 Arco 竖排表单：标签在上、控件占满整行（弹窗不宽，420px 的收窄只会留空尾巴），
+     项间距改由 dialog-form 的 gap 给，行本身不再叠一层 margin。 */
+  .dialog-form .setting-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin-bottom: 0;
+  }
+
+  .dialog-form .setting-row-label {
+    padding-top: 0;
+    text-align: left;
+  }
+
+  .dialog-form .setting-row-control > .arco-input,
+  .dialog-form .setting-row-control > .arco-input-group-wrapper,
+  .dialog-form .config-input-with-action {
+    max-width: none;
   }
 
   /* ---- 外观：主题单选卡 -------------------------------------------------- */
@@ -3713,7 +3749,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .dialog-form {
     display: grid;
-    gap: 13px;
+    /* Arco Form 的项间距；SettingRow 在弹窗里是竖排，margin 归零（见上），只靠这一份 gap。 */
+    gap: 20px;
   }
 
   .dialog-message {
@@ -3726,13 +3763,13 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .dialog-field {
     display: grid;
-    gap: 6px;
+    gap: 8px;
   }
 
   .dialog-field > span {
     color: var(--text-soft);
-    font-size: var(--text-aux);
-    font-weight: 500;
+    font-size: var(--text-body);
+    font-weight: 400;
   }
 
   .dialog-actions {
@@ -3921,7 +3958,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .settings-empty {
     margin: 0;
-    padding: 16px;
+    /* 分组体已给 20px 内边距，这里只留行距，不再叠一层。 */
+    padding: 2px 0;
     color: var(--text-faint);
     font-size: var(--text-aux);
     line-height: 1.5;
@@ -3976,7 +4014,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 8px;
     min-width: 0;
     height: 38px;
-    padding: 0 4px 0 14px;
+    /* 左边距归分组体（20px），这里不再叠 14px：箭头贴着分组左内边线，名字比组标题多让一个箭头位。 */
+    padding: 0 4px 0 0;
     border: 0;
     background: transparent;
     color: inherit;
@@ -4048,8 +4087,14 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   /* 展开体：字段行与上面的标题行左边对齐（多让出 14px 给标题的箭头位） */
   .entry-row-body {
-    padding-left: 14px;
+    /* 分组体已给 20px 内边距；这里多让 16px = 箭头位，让字段标签落在标题名左缘稍右一点。
+       底部 16px 是给最后一行与下一条目的呼吸；末条目由分组体的下内边距接住。 */
+    padding: 16px 0 16px 16px;
     border-top: 1px solid var(--line-soft);
+  }
+
+  .entry-row:last-child .entry-row-body {
+    padding-bottom: 0;
   }
 
   /* 服务商的「测试连接」：按钮后面跟一行结论，成功 / 失败只换颜色 */
@@ -4803,16 +4848,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     white-space: nowrap;
   }
 
-  .plugin-setting-required {
-    margin-left: 5px;
-    padding: 0 4px;
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--accent) 22%, transparent);
-    color: var(--accent);
-    font-size: 10px;
-    line-height: 15px;
-  }
-
   /* 默认值之外还能按会话覆盖：标在中性的灰底上，不抢必填提示的强调色。 */
   .plugin-setting-session {
     margin-left: 5px;
@@ -4827,7 +4862,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   /* 模型接口面板：测试结果与提示都贴在设置行下面，成功/失败只换颜色不换位置。 */
   .plugin-llm-hint {
     margin: 0;
-    padding: 9px 12px;
+    padding: 14px 0 2px;
     border-top: 1px solid var(--border-subtle);
     color: var(--text-muted);
     font-size: 12px;
@@ -4919,9 +4954,16 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
    * 这里不放文件清单——那是给插件作者看的，用户只需要知道它装没装上、在磁盘哪。
    * 标签列固定 64px，是因为这一列只有 340px 宽；用 SettingRow 的 150px 会把路径压成省略号。
    */
+  /* 健康条在分组里排在表单项前面时，与表单项间距对齐：条自带 9px 上下内边距，
+     下边距收成 16px，合计仍是表单项之间的呼吸量。 */
+  .settings-group-body > .plugin-health {
+    margin-bottom: 16px;
+  }
+
   .plugin-meta {
     display: grid;
     margin: 0;
+    gap: 10px;
   }
 
   .plugin-meta-row {
@@ -4929,11 +4971,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     grid-template-columns: 64px minmax(0, 1fr);
     align-items: baseline;
     gap: 12px;
-    padding: 9px 16px;
-  }
-
-  .plugin-meta-row + .plugin-meta-row {
-    border-top: 1px solid var(--line-soft);
+    /* 横向内边距归分组体；行间不再画分隔线，靠 gap 呼吸（与表单项同一套节奏）。 */
+    padding: 0;
   }
 
   .plugin-meta-row dt {
@@ -5052,11 +5091,13 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 12px;
-    padding: 10px 16px;
+    /* 同上：内边距归分组体，行间用 margin 分隔，不再画 hairline。 */
+    padding: 0;
+    margin-bottom: 16px;
   }
 
-  .plugin-action-row + .plugin-action-row {
-    border-top: 1px solid var(--line-soft);
+  .plugin-action-row:last-child {
+    margin-bottom: 0;
   }
 
   .plugin-action-note {

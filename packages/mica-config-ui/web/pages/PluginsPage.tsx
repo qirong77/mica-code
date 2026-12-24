@@ -1302,10 +1302,10 @@ function PluginSettingsForm({
             <SettingRow
               key={field.key}
               htmlFor={`plugin-setting-${field.key}`}
+              required={field.required}
               label={
                 <>
                   {field.label}
-                  {field.required ? <span className="plugin-setting-required">必填</span> : null}
                   {field.perSession ? <span className="plugin-setting-session">可按会话覆盖</span> : null}
                 </>
               }
