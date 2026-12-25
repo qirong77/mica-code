@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** 悬停多久才展开：太短会在鼠标扫过工具栏时一路弹面板。 */
-export const HOVER_OPEN_DELAY_MS = 160
+export const HOVER_OPEN_DELAY_MS = 120
 /** 离开面板多久才收起：留出从按钮移动到面板、以及点进搜索框的时间。 */
-export const HOVER_CLOSE_DELAY_MS = 600
+export const HOVER_CLOSE_DELAY_MS = 360
 
 const DIALOG_SELECTOR = '.quick-pick-dialog'
 
@@ -13,6 +13,11 @@ const DIALOG_SELECTOR = '.quick-pick-dialog'
  */
 export function shouldHoverOpen({ pointerType, enabled, open }) {
   return Boolean(enabled) && !open && pointerType !== 'touch' && pointerType !== 'pen'
+}
+
+export function insideHoverPreview(target, trigger) {
+  // 事件已命中 DOM。不要在高频 pointermove 里反复测布局。
+  return Boolean(target?.closest?.(DIALOG_SELECTOR) || (target && trigger?.contains(target)))
 }
 
 function finePointer() {
@@ -37,8 +42,8 @@ export function useHoverOpen({ enabled = true, open, onOpen, onClose, triggerRef
   const [byHover, setByHover] = useState(false)
   const openTimer = useRef(0)
   const closeTimer = useRef(0)
-  const openRef = useRef(open)
-  openRef.current = open
+  const latest = useRef({ open, enabled, onOpen, onClose })
+  latest.current = { open, enabled, onOpen, onClose }
 
   const clearOpenTimer = useCallback(() => {
     if (!openTimer.current) return
@@ -61,31 +66,16 @@ export function useHoverOpen({ enabled = true, open, onOpen, onClose, triggerRef
 
   // 面板不是 hover 打开的（点击 / 快捷键），或已经关掉：清掉预览状态与定时器。
   useEffect(() => {
+    if (!enabled || open) clearOpenTimer()
     if (open) return
     clearCloseTimer()
     setByHover(false)
-  }, [open, clearCloseTimer])
+  }, [enabled, open, clearOpenTimer, clearCloseTimer])
 
   useEffect(() => {
     if (!open || !byHover) return undefined
     const onMove = (event) => {
-      const inDialog = Boolean(event.target?.closest?.(DIALOG_SELECTOR))
-      const trigger = triggerRef?.current
-      const inTrigger = trigger
-        ? (() => {
-            const rect = trigger.getBoundingClientRect()
-            return (
-              event.clientX >= rect.left &&
-              event.clientX <= rect.right &&
-              event.clientY >= rect.top &&
-              event.clientY <= rect.bottom
-            )
-          })()
-        : false
-      if (inDialog || inTrigger) {
-        clearCloseTimer()
-        return
-      }
+      if (insideHoverPreview(event.target, triggerRef?.current)) return clearCloseTimer()
       // 焦点已经在面板里（正在搜目录 / 分支）：用户接管了，别把面板从他手里收走。
       if (document.activeElement?.closest?.(DIALOG_SELECTOR)) {
         clearCloseTimer()
@@ -94,28 +84,33 @@ export function useHoverOpen({ enabled = true, open, onOpen, onClose, triggerRef
       if (closeTimer.current) return
       closeTimer.current = window.setTimeout(() => {
         closeTimer.current = 0
+        if (!latest.current.open || document.activeElement?.closest?.(DIALOG_SELECTOR)) return
         setByHover(false)
-        onClose()
+        latest.current.onClose()
       }, HOVER_CLOSE_DELAY_MS)
     }
     document.addEventListener('pointermove', onMove, true)
-    return () => document.removeEventListener('pointermove', onMove, true)
-  }, [open, byHover, clearCloseTimer, onClose, triggerRef])
+    return () => {
+      document.removeEventListener('pointermove', onMove, true)
+      clearCloseTimer()
+    }
+  }, [open, byHover, clearCloseTimer, triggerRef])
 
   const hoverProps = {
     onPointerEnter: (event) => {
-      if (!shouldHoverOpen({ pointerType: event.pointerType, enabled, open: openRef.current })) return
+      if (!shouldHoverOpen({ pointerType: event.pointerType, enabled, open })) return
       if (!finePointer()) return
       clearOpenTimer()
       openTimer.current = window.setTimeout(() => {
         openTimer.current = 0
+        if (!latest.current.enabled || latest.current.open) return
         setByHover(true)
-        onOpen()
+        latest.current.onOpen()
       }, HOVER_OPEN_DELAY_MS)
     },
-    onPointerLeave: () => {
-      clearOpenTimer()
-    }
+    onPointerDown: clearOpenTimer,
+    onPointerCancel: clearOpenTimer,
+    onPointerLeave: clearOpenTimer
   }
 
   /** 点击打开时调用：转成「用户打开」，鼠标再移开也不收。 */

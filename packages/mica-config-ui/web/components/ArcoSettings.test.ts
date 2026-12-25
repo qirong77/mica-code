@@ -86,14 +86,14 @@ describe('Arco 配置页试验', () => {
   });
 
   it('请求头默认收在高级设置中，错误同时展开服务商和请求头', () => {
-    expect(renderProvider()).toContain('hidden="" class="provider-headers"');
+    expect(renderProvider()).not.toContain('class="provider-headers"');
     const html = renderProvider({
       expanded: false,
       hasError: true,
       errorFor: (field) => (field === 'headers' ? '请求头的值里不能有换行' : undefined),
     });
     expect(html).toContain('class="provider-headers"');
-    expect(html).not.toContain('hidden="" class="provider-headers"');
+    expect(html.match(/class="settings-fold is-open"/g)).toHaveLength(2);
     expect(html).toContain('请求头的值里不能有换行');
   });
 

@@ -44,6 +44,8 @@ export const ArcoPopover = forwardRef<unknown, ComponentProps<typeof Popover>>(f
         mouseEnterDelay: 80,
         mouseLeaveDelay: 160,
         popupHoverStay: true,
+        autoFitPosition: true,
+        autoFixPosition: true,
         escToClose,
         ...triggerProps,
       }}

@@ -226,7 +226,7 @@ const PromptSectionRow = ({
         />
       </div>
       {body.mounted ? (
-        <div className={`settings-fold${body.expanded ? ' is-open' : ''}`} inert={!open}>
+        <div {...body.foldProps} className={`settings-fold${open ? ' is-open' : ''}`}>
           <div className="prompt-control-body">
             <div className={`editor-host prompt-control-editor${effective.content.trim() ? '' : ' is-empty'}`}>
               <TextEditor

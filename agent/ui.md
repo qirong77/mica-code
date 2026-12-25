@@ -68,7 +68,7 @@
 - 表单转换唯一实现 `web/configDraft.ts`；写入保留未知键，已知键固定顺序，可选字段留空即删键。MCP 页同理（`web/mcpDraft.ts`）。
 - Capabilities 页只有一份「默认配置」，页签顺序是 提示词控制 / Tools / Skills / MCP servers，顶部不放作用范围切换也不放搜索：默认值读写仍在 `src/server/capabilityDefaults.ts`，静态目录合并插件清单、已发布技能与常驻宿主写下的 `plugin-tools.json` 工具投影（`subagent_*` 这类插件工具靠它列出，见 `plugins.md`；读侧按启停过滤）。有会话宿主时 `ConfigWebApp.capabilitiesRuntime` 接到该会话的 `mica/capabilities/get|set`，展示实际注册工具、技能归属与完整 schema，没有宿主时明确提示读不到动态正文。与会话设置共用的能力列表中，单项组直接平铺，多项组保留组头与整组开关。名称、描述与来源组成可键盘访问的详情入口，右置开关独立启停。「只看关闭项」在分组后过滤，不影响整组操作范围与计数。Tools / MCP 标默认启用，Skills 标默认注入。
 - Capabilities 不单独提供 Plugins 页签；插件来源直接标在 Tools / Skills / 提示词控制的对应条目上。宿主 `builtin.*` 直接在 Tools / 提示词控制中展示；工具来源显示插件名称或「内置」。当前会话确认某插件没有提示词段落时，不画无效的「提示词注入」开关。
-- 提示词控制是单列列表，一行就是提示词里的一段；段名取注册的可读 `label`，插件来源优先取运行时快照的 `pluginName`，宿主内置段只显示段名，不把 `builtin.*` 标识上屏（`web/components/PromptControlsPanel.tsx`）：行首把手拖动排序，行上一枚开关决定是否注入，展开后才出现编辑器与“原文 / 恢复原文”。不显示字符数、复制正文、整份预览这类辅助信息，也没有说明性提示行；空段落展开时压缩编辑器高度并注明「当前为空，不会注入」。把手支持 ↑/↓ 微调（键盘可达）。展开/收起是 160ms 的 `grid-template-rows` 过渡（收起先收高度再卸载编辑器，箭头同步旋转 140ms），`prefers-reduced-motion` 下全部关掉。全局控制存配置文档 `settings://prompt-controls`（含 `order`），不改插件文件或存档，下一轮开始生效；固定 system 行没有把手，始终留在首位、始终只读。
+- 提示词控制是单列列表，一行就是提示词里的一段；段名取注册的可读 `label`，插件来源优先取运行时快照的 `pluginName`，宿主内置段只显示段名，不把 `builtin.*` 标识上屏（`web/components/PromptControlsPanel.tsx`）：行首把手拖动排序，行上一枚开关决定是否注入，展开后才出现编辑器与“原文 / 恢复原文”。不显示字符数、复制正文、整份预览这类辅助信息，也没有说明性提示行；空段落展开时压缩编辑器高度并注明「当前为空，不会注入」。把手支持 ↑/↓ 微调（键盘可达）。展开/收起是 160ms 的 `grid-template-rows` 过渡（收起先收高度再卸载编辑器，箭头同速旋转），`prefers-reduced-motion` 下全部关掉。全局控制存配置文档 `settings://prompt-controls`（含 `order`），不改插件文件或存档，下一轮开始生效；固定 system 行没有把手，始终留在首位、始终只读。
 - 插件页是「目录 + 整页详情」：目录首个页签是「全部」，其后按已声明的桌面能力 / 可配置能力 / 其他工具 / 用户来源切换卡片网格（停用的卡片压暗），每张卡显示清单 `icon`（`web/pluginIcons.tsx` 的 `resolvePluginIcon`：`mascot-*` 整彩 SVG 资源（`web/icon-assets/`，`?raw` 内联成 `data:` 图片，卡片与详情分别用 34px 和 44px 的 `variant="catalog"` 彩稿，透明版描边按原宽度的 80% 显示，16px 及以下默认用 `compactIcons` 单色线稿，`variant="brand"` 保留彩稿）或 lucide 线性图标，未登记回落默认方块图标）与一枚启停开关（卡片是「外壳 + 打开详情的按钮 + 右上角的开关」，开关不能塞进按钮里）；点开进入单插件详情页，返回走详情页自己的返回行。**开关是唯一的启停控件**：卡片脚注与详情页信息表的「加载」行只说装配结论（已加载 / 已跳过 / 加载失败 / 尚未加载，停用时是「已停用」），不要再放一枚「已启用」标签去重复开关的语义（唯一实现在 `pluginRunningStatus()`）。清单 icon 不参与内核逻辑，只在配置页呈现。
 - 详情页右侧信息表只有标识 / 加载 / 目录 / 日志四行、单行省略；「日志」是路径链接（单击选「在 Finder 中打开 / 在 Mica 中打开」，⌘ 点击直接进编辑器，用的是 `PathLink` + 宿主的 `revealPath` / `openPathInEditor`），目录那行不是——官方插件的目录是仓库里的相对路径。插件里的文件清单不进界面（`PluginInspection` 不读目录），用户要的是「装没装上」而不是文件浏览器。
 - 插件设置在详情页按清单渲染：开关用共享 `Switch`，数字用 Arco `InputNumber` 的按钮模式，单位定宽；手输草稿不夹值，步进才按边界归一，校验与落盘规则不变。
@@ -95,21 +95,45 @@
 
 - 主桌面结构切换用 `--motion-panel`（280ms）。`.workspace-grid` 只收放网格首列，侧栏本身始终以用户设置的展开宽度右对齐；顶栏开关用同曲线平移。`body.is-resizing-sidebar` 关闭这两处过渡，拖动仍由 `--mica-sidebar-width` 驱动。手机抽屉和分享页不使用该网格。
 - `CollapsePreview` 与 `Collapse` 共用网格折叠机制，预览按行高保留、正文不卸载，仅折起多出的部分。主对话与会话列表的渐隐只画在有更多内容的那一侧，不盖住吸顶栏、不拦截点击。状态图标在工具行尾固定占位，流式文本与计时刷新不重播入场。
-- 全站一套 token：`assets/app.css` 的 `@theme` 里定义 `--default-transition-duration` / `--default-transition-timing-function`（Tailwind 的 `transition-*` 工具类默认取这两项，JSX 里已有的 `transition-colors` 因此自动跟随）与 `--ease-soft` / `--ease-emphasized` / `--ease-exit`；`:root` 里定义 `--motion-fast`（90ms，按压与悬浮）/ `--motion-base`（140ms，浮层、切页与终端抽屉收起）/ `--motion-slow`（200ms，整块入场与终端抽屉展开）/ `--motion-panel`（280ms，侧栏等整页结构切换）。终端收起固定比展开快一档，别把它拉回 280ms。
-- 入场只写在一个地方：`app.css` 末尾的「动效」段。`@keyframes motion-pop-in`（浮层、右键菜单、选择器，4px + 0.98）、`motion-rise-in`（切页、卡片、提问卡与排队项，5px）、`motion-pane-in`（对话区里打开的文件，横向 12px）、`motion-swap-in`（内容替换，3px）、`motion-toast-in`（顶部通知）、`motion-fade-in`（设置页、图片遮罩与选择器遮罩）。新面板要入场就在那里加它的类名，别在组件文件里另写 keyframes。
+### 交互时长与应用范围
+
+桌面和独立 Config 共用 `packages/mica-config-ui/web/arco-settings.css` 声明的时长。颜色、选中值、焦点和可点击性随操作更新，动画只呈现变化过程。按键连发和连续点击随时可以改变目标。
+
+| 行为 | 时长 | 适用范围 |
+| --- | ---: | --- |
+| 直接操作 | 0ms | 输入、按下、拖动、放置提示和用户主动关闭浮层 |
+| `--motion-feedback` | 80ms | 悬停与按钮释放后恢复颜色 |
+| `--motion-selection` | 120ms | 时间/页签指示线，设置内容区初次挂载的轻微淡入 |
+| `--motion-popover` | 140ms | 快速选择器与侧栏卡片入场。定位壳和内层最多一处播放 |
+| `--motion-collapse` | 160ms | 树分区、设置折叠与箭头。反向过渡可以更短 |
+| `--motion-enter` | 180ms | Arco 弹窗与遮罩同步进入 |
+| `--motion-exit` | 110ms | 适配保留退出态的 Arco 弹窗。直接卸载的弹窗立即释放焦点和遮罩 |
+
+桌面布局时长保留在 `assets/app.css` 的 `:root`，`--motion-fast/base/slow/panel` 分别为 90/140/200/280ms。`@theme` 的 `--default-transition-duration`、`--default-transition-timing-function` 控制 Tailwind 的默认过渡。终端收起比展开快一档。
+
+### 组件交互
+
+- 桌面通用入场维护在 `app.css` 末尾的「动效」段。`@keyframes motion-pop-in`（浮层、右键菜单、选择器，4px + 0.98）、`motion-rise-in`（切页、卡片、提问卡与排队项，5px）、`motion-pane-in`（对话区里打开的文件，横向 12px）、`motion-swap-in`（内容替换，3px）、`motion-toast-in`（顶部通知）、`motion-fade-in`（设置页、图片遮罩与选择器遮罩）。新面板要入场就在那里加它的类名，别在组件文件里另写 keyframes。
 - 入场默信用 `animation`：元素挂载即播，`display: none → flex` 切回可见时也会重播，所以 `App.jsx` 里那些常驻实例（对话 / 统计 / 文件靠 `visible` 切 display）不需要 JS 配合。**自绘面板里唯一的退场是终端抽屉**：外层高度在设定值与 0 之间过渡，用 `@starting-style` 补首次挂载的起始帧，结束时才把 `visibility` 切掉（`step-end`），内层保持固定高度让 xterm 不被反复 resize；其它面板仍然只做入场，不为退场引入延迟卸载（Arco 弹窗自带的开合动画不在此列）。
-- **桌面 renderer 折叠 / 展开只用 `renderer/src/Collapse.jsx`**，不要各写一套 `max-height` 或量高度：它用 `grid-template-rows: 0fr ↔ 1fr` 让浏览器自己解算内容高度（`app.css` 的 `.motion-collapse`），收起时延迟 160ms 再卸载内容，展开时先以 0fr 挂上一帧再放开。树（文件树目录、会话分组、Git 面板根）、侧栏分区、回合日志都走它；给新面板加折叠时包一层 `<Collapse open={...}>` 即可。收起过程中内容带 `aria-hidden` 且不接收点击。文件树的懒加载依赖「收起时内容不挂载」，别把 `Collapse` 换成常驻 DOM。
+- 桌面 `Collapse.jsx` 与配置页 `.settings-fold` 共用 `useBodyAnimation(open)`，首屏已展开的内容不重播。之后展开用 `@starting-style` 从 `0fr` 进入 `1fr`，收起立即设置 `aria-hidden` 和 `inert`。只监听本层网格过渡的 `finished`，被中断时取消旧卸载回调；无过渡则立即卸载。显式 `duration` 只写入 `--collapse-duration`，JS 不复制时长。长列表传渲染函数，收起时不生成整批行。文件树继续按需挂载。
 - 可旋转的箭头（`rotate-90` 切换）要带 `transition-transform`：Tailwind v4 把 `rotate-90` 编译成独立的 `rotate` 属性，而 `transition-transform` 的 `transition-property` 含 `rotate`，两者才配得上；只写 `rotate-90` 是瞬间翻转。
 - 页签 / 筛选切换后的内容用 `.motion-swap-in`（淡入 + 抬 3px，140ms）：例如统计页切换会话筛选后的会话明细。它只在元素**新挂载**时播——同类型元素复用同一个 DOM 节点时不会重播，所以换内容的分支要真正换组件或加 `key`。
 - 图表里的数据条用 `.motion-bar`（从 `scaleX(0)` 长到目标宽度，200ms；右对齐的底纹条用 `.motion-bar-right`）。目标宽度仍然由行内 `style` 给出，动画只负责「从没有到有」；不要改成过渡 `width`，一屏几十条会逐帧重排。
-- 列表行、树行、菜单项、页签的悬浮 / 选中 / 拖拽变淡由 `app.css` 里 `[role='treeitem']` / `option` / `menuitem` / `tab` 的统过渡覆盖（90ms），新树行只要写对 `role` 就自动有；不要给每行再加一遍 `transition-colors`。
-- 默认只动 `opacity` / `transform` / 颜色。宽高、位置、间距不参与过渡：侧栏宽度、对话滚动位置都由 JS 量出来写进样式，过渡它们会在量到的瞬间打架。唯一例外是终端抽屉的高度——它由 `--terminal-height` 驱动，内层固定成展开后的高度，所以动画期间只是被裁切，xterm 的 ResizeObserver 看不到尺寸变化；拖动高度时 `body.is-resizing-terminal` 关掉过渡。
+- 树行、选项、菜单项和页签按 `role` 共用 `--motion-feedback`。按下整行只改底色，不能让文字和点击区域缩放。选中指示线在 `SelectionRail` 中只对真实切换执行 `translateX` 和 `scaleX`，尺寸变化、计数更新与首次装配直接对齐。键盘导航只横向露出目标项，保持正文滚动位置。
+- 常规反馈只改变 `opacity`、`transform` 和颜色。尺寸变化限于分栏、折叠和抽屉等结构操作。滚动和拖动中不逐帧写布局，直接操作的目标不带滞后过渡。
 - 浮层的 `transform-origin` 跟着锚点：`.chat-popover` 是 bottom right，`.chat-completion-palette` 是 bottom left，`.quick-pick-panel` 是 top center。统一成 center 会让它们像从中间弹出来。
-- 按压反馈只给 `.arco-btn:not(.mica-arco-row)`：整行按钮缩一下会让整行文字跟着抖，那种场景本来就是背景色在反馈。
+- 桌面独立操作按钮按下立即缩到 0.98，放开用反馈时长恢复。整行、选项、页签和禁用按钮排除。
 - 统计页的概览卡片和明细分区入场（`.stats-panel` / `.stats-section`，按 `.stats-overview` / `.stats-modules` 的 `:nth-child` 28ms 步进）写在 `stats/stats.css`，keyframes 仍取 `app.css` 的 `motion-rise-in`。
-- 弹窗动效收在 `arco-settings.css` 末尾：Arco 默认 400ms、从 0.5 倍带 1.3 过冲，改成 200ms 软曲线、从 0.96 起。Arco 的规则在 `layer(mica-arco)` 里，覆盖它的规则写在分层之外，不需要 `!important`。
-- 独立 Config Web 不加载 `app.css`，共享组件使用 `var(--motion-base, 140ms)` 等带回退的变量。服务商与提示词展开共用 `web/components/useBodyAnimation.ts` 和 `.settings-fold`，160ms 网格过渡，关闭即不可交互并重新遮挡密钥，动画后卸载。
-- `prefers-reduced-motion: reduce` 有一条全局兜底（`app.css` 动效段末尾），把动画与过渡压到 1ms 并清掉延迟；新增动效不用各自再写一次。
+- 弹窗动效在 `arco-settings.css` 覆盖 Arco 默认过冲，缩放从 0.985 到 1。Popover / Dropdown 交给 Arco 做碰撞和焦点处理，`duration: 0` 使内容出现就能点；视觉过渡不能推迟命中。侧栏带鼠标通路的卡片只动内容，测量稳定的定位壳。
+- 配置页只在新挂载的 `.page-panel` 上用一次透明度变化。同一页面内的选择、搜索和插件详情不因动效更换 React key，不重置表单、焦点或自动保存状态。服务商、请求头与提示词收起时立即退出交互；密钥随服务商关闭重新遮挡。
+- 减少动态效果同时处理 CSS 和挂载期。桌面通用过渡压缩到 1ms，输入卡、网格折叠、筛选浮层与按钮按压不做位移或缩放。Config 范围内取消装饰过渡，Arco Collapse 依赖 `transitionend` 恢复自然高度，保留 1ms。
+
+### 交互验收
+
+- 在 `4h → 12h → 全部` 和 Capabilities 页签之间快速切换，只保留一根下划线并停在最后一次选择上。入口获得焦点后允许继续输入或按方向键。
+- 在 Recent 或服务商半展开时反向，不能跳回起始高度、等待计时器或丢失仍可见的编辑状态。打开减少动态效果再试一次。
+- 按住一行时模拟另一条会话更新，标题和时间可变化，选中的位置应稳定到操作结束。过滤范围变化、外部定位与删除的最新数据优先。具体实现见 `desktop.md` 的会话列表部分。
+- 参考 [Telegram Desktop 的指针操作期间冻结列表](https://github.com/telegramdesktop/tdesktop/blob/ee5819bf3913f9e61cb4135c07bb37f58798711e/Telegram/SourceFiles/dialogs/dialogs_inner_widget.cpp#L2317-L2326)、[选中范围的位置和宽度插值](https://github.com/telegramdesktop/tdesktop/blob/ee5819bf3913f9e61cb4135c07bb37f58798711e/Telegram/SourceFiles/ui/widgets/discrete_sliders.cpp#L230-L246)与 [lib_ui 的 SlideWrap](https://github.com/desktop-app/lib_ui/blob/821c45089c85e2d829d4882403c51538a01bd041/ui/wrap/slide_wrap.cpp#L55-L78)。Mica 自行确定时长，折叠和下划线由浏览器执行过渡。
 
 ## 界面审查清单（新增页面、面板、弹窗必查）
 

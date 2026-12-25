@@ -18,6 +18,9 @@ import { fileURLToPath } from 'node:url'
  * 组件里漏掉那个类名时动画会静默失效，样式表本身看不出任何异常。
  */
 const RENDERER_DIR = resolve(dirname(fileURLToPath(import.meta.url)))
+const sharedUi = resolve(RENDERER_DIR, '../../../../../packages/mica-config-ui/web')
+const arcoCss = readFileSync(resolve(sharedUi, 'arco-settings.css'), 'utf8')
+const configCss = readFileSync(resolve(sharedUi, 'styles.css'), 'utf8')
 const appCss = readFileSync(resolve(RENDERER_DIR, '../assets/app.css'), 'utf8')
 const mobileCss = readFileSync(resolve(RENDERER_DIR, '../assets/chat-mobile.css'), 'utf8')
 const statsCss = readFileSync(resolve(RENDERER_DIR, 'stats/stats.css'), 'utf8')
@@ -45,6 +48,20 @@ describe('动效 token', () => {
     expect(root).toContain('--motion-fast: 90ms;')
     expect(root).toContain('--motion-base: 140ms;')
     expect(root).toContain('--motion-slow: 200ms;')
+  })
+
+  it('桌面与独立设置页取同一份交互时长，避免覆盖组件库的配置', () => {
+    for (const token of [
+      '--motion-feedback: 80ms;',
+      '--motion-selection: 120ms;',
+      '--motion-popover: 140ms;',
+      '--motion-collapse: 160ms;',
+      '--motion-enter: 180ms;',
+      '--motion-exit: 110ms;'
+    ]) {
+      expect(arcoCss).toContain(token)
+      expect(appCss + configCss).not.toContain(token.split(':')[0] + ':')
+    }
   })
 })
 
@@ -84,6 +101,12 @@ describe('动效规则', () => {
 })
 
 describe('JSX 钩子', () => {
+  it('筛选卡只在内容上入场一次，外壳测量和鼠标通路不跟着缩放', () => {
+    expect(source('PluginEntries.jsx')).toContain('mica-sidebar-popover fixed')
+    expect(MOTION_CSS).toMatch(/\.mica-sidebar-popover > :first-child,\s*\.session-filter-card-mobile \{\s*animation: motion-pop-in var\(--motion-popover\)/)
+    expect(source('../assets/session-tree.css')).not.toContain('motion-pop-in')
+  })
+
   it('文件页、终端面板、设置页、浮动菜单都带上了动效类名', () => {
     expect(source('FilesView.jsx')).toContain('files-view ')
     expect(source('App.jsx')).toContain('terminal-panel ')

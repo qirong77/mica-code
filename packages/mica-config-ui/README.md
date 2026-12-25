@@ -77,6 +77,8 @@ Plugins 贡献页列官方与用户插件；宿主内部 `builtin.*` 能力在 T
 
 - [Web 组件规范](../../agent/ui.md#web-组件规范桌面设置页插件共用)：优先用共享 Arco 适配器。`SettingRow` 左名右值，纯文本 `hint` 是可聚焦的说明图标，交互节点与错误仍显示在控件下。`MenuSubmenu` 通过 Arco Dropdown 将触发行 `children` 和 `droplist` 连接；受控开合通过 `popupVisible`、`onVisibleChange`，省略 `droplist` 时只呈现触发行，供手机下钻使用。
 
+- 共享折叠用 `useBodyAnimation(open)`。解构 `mounted` 与 `foldProps`，条件挂载 `mounted` 的内容，将 `foldProps` 展开在过渡 `grid-template-rows` 的外层，`open` 直接控制展开类名。复用 `SelectionRail` 做页签和筛选选中态。各宿主的时长与减少动态效果规则见[动效规范](../../agent/ui.md#动效)。
+
 - 共享入口 `@mica-config-ui/web` 导出 `Modal`（`title` / `onClose` / `children`，可选 `wide` / `portal`），供宿主和插件复用 Arco 弹窗的焦点锁、嵌套 Esc 与关闭后的焦点恢复；窗口内确认也使用这一份组件。
 
 - `Segmented` 的 `variant` 支持默认 `segmented`、紧凑单选 `radio` 和图文选项卡 `cards`；`options[].label` 可传 ReactNode。三种布局复用同一个 Arco Radio.Group 的受控值、键盘与禁用行为，卡片只改共享样式，不在业务页面重画单选控件。未传 `variant` 时保留现有分段外观。

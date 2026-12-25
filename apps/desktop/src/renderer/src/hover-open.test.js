@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { shouldHoverOpen } from './hover-open'
+import { insideHoverPreview, shouldHoverOpen } from './hover-open'
 
 const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')
 const chat = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
@@ -14,6 +14,15 @@ describe('hover open', () => {
     // 已经打开（或当前不允许打开）时不再触发一次打开
     expect(shouldHoverOpen({ pointerType: 'mouse', enabled: true, open: true })).toBe(false)
     expect(shouldHoverOpen({ pointerType: 'mouse', enabled: false, open: false })).toBe(false)
+  })
+
+  test('触发器内部图标和移到 portal 的列表都算面板内，无需测量矩形', () => {
+    const icon = {}
+    const trigger = { contains: (node) => node === icon }
+    expect(insideHoverPreview(icon, trigger)).toBe(true)
+    expect(insideHoverPreview({ closest: (selector) => selector === '.quick-pick-dialog' }, trigger)).toBe(true)
+    expect(insideHoverPreview({}, trigger)).toBe(false)
+    expect(insideHoverPreview(null, null)).toBe(false)
   })
 
   test('工作目录、分支、运行电脑和扩展能力都接上悬停预览', () => {

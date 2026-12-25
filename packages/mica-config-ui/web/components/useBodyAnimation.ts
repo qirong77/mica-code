@@ -1,39 +1,50 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
-/** 与 styles.css 里 `.settings-fold` 的过渡时长保持一致。 */
-const BODY_ANIMATION_MS = 160;
+/** 返回值是本次收起独有的取消函数，供重新展开或卸载时清理。 */
+export function afterFoldCloses(node: HTMLElement | null, unmount: () => void) {
+  const transition = node?.getAnimations?.().find(
+    (animation) => 'transitionProperty' in animation && animation.transitionProperty === 'grid-template-rows',
+  );
+  if (!transition) {
+    // 减少动态效果、无高度变化或不可见时，没有 transitionend 可等。
+    unmount();
+    return;
+  }
+  let closing = true;
+  const finish = () => {
+    if (closing) unmount();
+  };
+  // 切换系统动效偏好、隐藏窗口等也可能取消过渡。重新展开时先清理旧回调。
+  void transition.finished.then(finish, finish);
+  return () => {
+    closing = false;
+  };
+}
 
 /**
- * 展开时先挂载再放开高度，收起时先收高度再卸载：编辑器不进 DOM 就不会拖慢长列表，
- * 但收起仍然有过渡而不是瞬间消失。
+ * 首屏已展开的行不逐个入场。后续展开在本次提交挂载，由 @starting-style 给出起点。
+ * 收起只等待外层网格自己的过渡；反向或取消时浏览器决定剩余时间，不猜一个卸载延迟。
  */
 export function useBodyAnimation(open: boolean) {
-  const [mounted, setMounted] = useState(open);
-  const [expanded, setExpanded] = useState(open);
+  const ref = useRef<HTMLDivElement>(null);
+  const [phase, setPhase] = useState(open ? 'initial' : 'hidden');
 
-  useEffect(() => {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      setMounted(open);
-      setExpanded(open);
+  useLayoutEffect(() => {
+    if (open) {
+      if (phase === 'hidden') setPhase('present');
       return;
     }
-    if (open) {
-      setMounted(true);
-      // 两帧：先让折叠（0fr）那一版真正画出来，再放开高度，过渡才会跑。
-      let inner = 0;
-      const outer = requestAnimationFrame(() => {
-        inner = requestAnimationFrame(() => setExpanded(true));
-      });
-      return () => {
-        cancelAnimationFrame(outer);
-        cancelAnimationFrame(inner);
-      };
-    }
-    setExpanded(false);
-    if (!mounted) return;
-    const timer = window.setTimeout(() => setMounted(false), BODY_ANIMATION_MS);
-    return () => window.clearTimeout(timer);
-  }, [open, mounted]);
+    if (phase === 'hidden') return;
+    return afterFoldCloses(ref.current, () => setPhase('hidden'));
+  }, [open, phase]);
 
-  return { mounted, expanded };
+  return {
+    mounted: open || phase !== 'hidden',
+    foldProps: {
+      ref,
+      'data-fold-enter': phase === 'initial' ? undefined : true,
+      'aria-hidden': open ? undefined : true,
+      inert: !open,
+    },
+  };
 }

@@ -121,7 +121,7 @@
   --radius-ui: 6px;
 }
 
-/* 动效时长只在这里定义，组件与 stats.css 直接引用；曲线取上面的 `--ease-*`。 */
+/* 桌面结构与状态时长。控件交互时长由共享的 arco-settings.css 提供。 */
 :root {
   --motion-fast: 90ms;
   --motion-base: 140ms;
@@ -7153,12 +7153,23 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
 .quick-pick-dialog,
 .quick-pick-panel,
 [data-session-quick-open] > [role='dialog'] {
-  animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
+  animation: motion-pop-in var(--motion-popover) var(--ease-soft) backwards;
 }
 
 .chat-popover,
 .composer-model-panel:not([data-mobile]) {
   transform-origin: bottom right;
+}
+
+/* 侧栏浮层外壳只定位。保持鼠标通路与下拉层的布局坐标稳定。 */
+.mica-sidebar-popover > :first-child,
+.session-filter-card-mobile {
+  animation: motion-pop-in var(--motion-popover) var(--ease-soft) backwards;
+  transform-origin: top right;
+}
+
+.mica-sidebar-popover[data-placement='side'] > :first-child {
+  transform-origin: left top;
 }
 
 /* 换同档位的模型保留整列；确实换组也不从全透明开始，以免连续扫过时闪白。 */
@@ -7225,7 +7236,7 @@ body.is-resizing-terminal .terminal-panel {
 
 /* 输入框「更多」菜单直接挂在输入区里（不走 FloatingMenu 的壳），单独补入场。 */
 .main-chat .chat-composer-more-menu.mica-picker-surface {
-  animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
+  animation: motion-pop-in var(--motion-popover) var(--ease-soft) backwards;
   transform-origin: bottom left;
 }
 
@@ -7237,7 +7248,7 @@ body.is-resizing-terminal .terminal-panel {
 
 /* 右键菜单：锚在指针上，从左上角展开。会话树与对话区的菜单共用这份皮肤。 */
 .conversation-menu-surface {
-  animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
+  animation: motion-pop-in var(--motion-popover) var(--ease-soft) backwards;
   transform-origin: top left;
 }
 
@@ -7248,7 +7259,7 @@ body.is-resizing-terminal .terminal-panel {
 }
 
 .picker-dialog-enter {
-  animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
+  animation: motion-pop-in var(--motion-popover) var(--ease-soft) backwards;
   transform-origin: top center;
 }
 
@@ -7267,7 +7278,7 @@ body.is-resizing-terminal .terminal-panel {
 /* 对话内查找条：从右上角落下来，与它贴在对话区右上角的位置一致。 */
 .chat-find {
   transform-origin: top right;
-  animation: motion-pop-in var(--motion-base) var(--ease-soft) backwards;
+  animation: motion-pop-in var(--motion-popover) var(--ease-soft) backwards;
 }
 
 /* 自动整理摘要：它是在一轮回答中途插进来的，出现时把下面的内容顶下去，
@@ -7280,15 +7291,16 @@ body.is-resizing-terminal .terminal-panel {
    整行文字跟着抖，那种场景本来就是背景色在反馈。 */
 .arco-btn:not(.mica-arco-row) {
   transition:
-    background-color var(--motion-fast) var(--ease-soft),
-    border-color var(--motion-fast) var(--ease-soft),
-    color var(--motion-fast) var(--ease-soft),
-    opacity var(--motion-fast) var(--ease-soft),
-    transform var(--motion-fast) var(--ease-soft);
+    background-color var(--motion-feedback) var(--ease-soft),
+    border-color var(--motion-feedback) var(--ease-soft),
+    color var(--motion-feedback) var(--ease-soft),
+    opacity var(--motion-feedback) var(--ease-soft),
+    transform var(--motion-feedback) var(--ease-soft);
 }
 
-.arco-btn:not(.mica-arco-row):not(:disabled):active {
-  transform: scale(0.96);
+.arco-btn:not(.mica-arco-row, [role='tab'], [role='option'], :disabled):active {
+  transform: scale(0.98);
+  transition-duration: 0s;
 }
 
 /* 列表行与选项：这几处的悬浮 / 选中态原本是瞬间换色。 */
@@ -7296,9 +7308,9 @@ body.is-resizing-terminal .terminal-panel {
 .session-settings-nav-item,
 .chat-ask-option {
   transition:
-    background-color var(--motion-base) var(--ease-soft),
-    border-color var(--motion-base) var(--ease-soft),
-    color var(--motion-base) var(--ease-soft);
+    background-color var(--motion-feedback) var(--ease-soft),
+    border-color var(--motion-feedback) var(--ease-soft),
+    color var(--motion-feedback) var(--ease-soft);
 }
 
 /* ---------------------------------------------------------- 折叠 / 展开
@@ -7312,11 +7324,17 @@ body.is-resizing-terminal .terminal-panel {
 .motion-collapse {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--motion-base) var(--ease-soft);
+  transition: grid-template-rows var(--collapse-duration, var(--motion-collapse)) var(--ease-soft);
 }
 
 .motion-collapse.is-expanded {
   grid-template-rows: 1fr;
+}
+
+@starting-style {
+  .motion-collapse.is-expanded[data-fold-enter] {
+    grid-template-rows: 0fr;
+  }
 }
 
 .motion-collapse-clip {
@@ -7377,7 +7395,6 @@ body.is-resizing-terminal .terminal-panel {
 .chat-turn-log-status svg:not(.animate-spin) {
   animation: motion-pop-in var(--motion-slow) var(--ease-emphasized) backwards;
 }
-.chat-thinking-fold.motion-collapse { transition-duration: var(--motion-slow); }
 
 /* ------------------------------------------------------------ 数据条增长
 
@@ -7410,9 +7427,9 @@ body.is-resizing-terminal .terminal-panel {
 [role='menuitem'],
 [role='tab'] {
   transition:
-    background-color var(--motion-fast) var(--ease-soft),
-    color var(--motion-fast) var(--ease-soft),
-    opacity var(--motion-fast) var(--ease-soft);
+    background-color var(--motion-feedback) var(--ease-soft),
+    color var(--motion-feedback) var(--ease-soft),
+    opacity var(--motion-feedback) var(--ease-soft);
 }
 
 /* 设置页每次打开都重新挂载（`SettingsView` 只在打开时渲染），淡入比"整页瞬间
@@ -7489,6 +7506,19 @@ body.is-resizing-terminal .terminal-panel {
    `animation-duration` 留 1ms 而不是 none —— 靠动画结束回调推进的逻辑（加载指示器等）
    仍然会走到下一帧。 */
 @media (prefers-reduced-motion: reduce) {
+  .motion-collapse, .settings-fold {
+    transition: none !important;
+  }
+
+  .arco-btn:not(.mica-arco-row, [role='tab'], [role='option'], :disabled):active {
+    transform: none;
+  }
+
+  .mica-sidebar-popover > :first-child,
+  .session-filter-card-mobile {
+    animation: none;
+  }
+
   *,
   *::before,
   *::after {

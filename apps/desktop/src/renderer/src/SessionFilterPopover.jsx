@@ -58,7 +58,9 @@ export function SessionFilterPopover({
   }, [])
   const scheduleClose = useCallback(() => {
     clearTimeout(closeTimer.current)
-    closeTimer.current = setTimeout(() => setOpen(false), 160)
+    closeTimer.current = setTimeout(() => {
+      if (!panelRef.current?.contains(document.activeElement)) setOpen(false)
+    }, 160)
   }, [])
 
   useEffect(() => () => clearTimeout(closeTimer.current), [])
@@ -66,18 +68,37 @@ export function SessionFilterPopover({
   useEffect(() => {
     if (!open) return undefined
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') closePanel()
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      // 内层 Select 优先处理 Esc；只在退出整个面板时把键盘落点交回入口。
+      const expanded = panelRef.current?.querySelector('[role="combobox"][aria-expanded="true"]')
+      if (expanded) {
+        // Arco 收起列表可能同时 blur。让它先处理按键，再把焦点还给原下拉。
+        requestAnimationFrame(() => {
+          if (expanded.isConnected && document.activeElement === document.body) expanded.focus({ preventScroll: true })
+        })
+        return
+      }
+      if (panelRef.current?.contains(document.activeElement)) {
+        anchorRef.current?.querySelector('button')?.focus({ preventScroll: true })
+      }
+      closePanel()
     }
     const onPointerDown = (event) => {
       if (event.target.closest?.('[data-session-filter-card]')) return
       if (anchorRef.current?.contains(event.target)) return
       closePanel()
     }
-    window.addEventListener('keydown', onKeyDown)
+    const onFocusIn = (event) => {
+      if (panelRef.current?.contains(event.target)) clearTimeout(closeTimer.current)
+      else if (!anchorRef.current?.contains(event.target)) closePanel()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('focusin', onFocusIn)
     return () => {
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('focusin', onFocusIn)
     }
   }, [closePanel, open])
 
@@ -171,6 +192,12 @@ export function SessionFilterPopover({
           aria-expanded={open}
           onClick={() => setOpen(isMobile ? !open : true)}
           onFocus={isMobile ? undefined : openPanel}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowDown' && !(open && event.key === 'Tab' && !event.shiftKey)) return
+            event.preventDefault()
+            openPanel()
+            requestAnimationFrame(() => panelRef.current?.querySelector('[role="combobox"]')?.focus())
+          }}
           data-filter-active={machineId !== 'all' || !!cwdFilter}
           className="shrink-0 session-filter-trigger"
           style={{ width: 28, height: 28 }}

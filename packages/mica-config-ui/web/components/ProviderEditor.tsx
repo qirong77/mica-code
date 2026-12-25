@@ -83,6 +83,7 @@ export function ProviderEditor({
   const open = expanded || needsFix;
   const body = useBodyAnimation(open);
   const showAdvanced = advanced || Boolean(headerError);
+  const headers = useBodyAnimation(showAdvanced);
 
   function patch(next: Partial<ProviderDraft>) {
     // 改了配置，上一次的试连结论就过期了。
@@ -169,7 +170,7 @@ export function ProviderEditor({
       </header>
 
       {body.mounted ? (
-        <div className={`settings-fold${body.expanded ? ' is-open' : ''}`} inert={!open}>
+        <div {...body.foldProps} className={`settings-fold${open ? ' is-open' : ''}`}>
           <div className="provider-clip">
             <div className="entry-row-body">
               <SettingRow label="名称" required hint="会话里按这个名字引用" error={errorFor('id')}>
@@ -322,19 +323,25 @@ export function ProviderEditor({
                   删除服务商
                 </ActionButton>
               </div>
-              <div hidden={!showAdvanced} className="provider-headers">
-                <SettingRow label="请求头" hint="仅在网关要求额外请求头时填写。" error={headerError}>
-                  <KeyValueRows
-                    entries={headerRows}
-                    namePlaceholder="名称，如 x-opencode-session"
-                    valuePlaceholder="值"
-                    addLabel="添加请求头"
-                    disabled={disabled}
-                    errorFor={(row) => (headerIssue?.index === row ? headerIssue.message : undefined)}
-                    onChange={applyHeaderRows}
-                  />
-                </SettingRow>
-              </div>
+              {headers.mounted && (
+                <div {...headers.foldProps} className={`settings-fold${showAdvanced ? ' is-open' : ''}`}>
+                  <div className="provider-clip">
+                    <div className="provider-headers">
+                      <SettingRow label="请求头" hint="仅在网关要求额外请求头时填写。" error={headerError}>
+                        <KeyValueRows
+                          entries={headerRows}
+                          namePlaceholder="名称，如 x-opencode-session"
+                          valuePlaceholder="值"
+                          addLabel="添加请求头"
+                          disabled={disabled}
+                          errorFor={(row) => (headerIssue?.index === row ? headerIssue.message : undefined)}
+                          onChange={applyHeaderRows}
+                        />
+                      </SettingRow>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -31,7 +31,8 @@ export function SessionTabs<Key extends string>({
     else return;
     event.preventDefault();
     onChange(tabs[next]!.key);
-    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+    // 选中指示器只滚动自身横向轨道，焦点切换不要把外层正文带走。
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus({ preventScroll: true });
   }
 
   return (

@@ -1,7 +1,7 @@
 import { ArcoAction } from '@mica-config-ui/web'
 import { confirmAction, alertAction } from './desktop-dialog'
 import { lazyView } from './lazy-view'
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   IconBlocks,
   IconBrandVscode,
@@ -955,20 +955,24 @@ export default function App({ takeInitialPreview } = {}) {
     const metadata = new Map()
     for (const row of list || []) if (row?.id) metadata.set(row.id, row)
     const stable = withStableSessionOrder(list, sessionOrderTimes.current)
-    setSessions((prev) => (prev === stable ? prev : stable || []))
-    setNodes((items) => {
-      let changed = false
-      const next = items.map((node) => {
-        if (node.type !== 'terminal' || !node.sessionId) return node
-        const row = metadata.get(node.sessionId)
-        const title = (typeof row?.title === 'string' && row.title.trim()) || node.text
-        if (title !== node.text) {
-          changed = true
-          return { ...node, text: title }
-        }
-        return node
+    // Session indexing is background work. Let pointer/typing/menus commit first;
+    // the next paint can absorb a large list refresh without stealing a frame.
+    startTransition(() => {
+      setSessions((prev) => (prev === stable ? prev : stable || []))
+      setNodes((items) => {
+        let changed = false
+        const next = items.map((node) => {
+          if (node.type !== 'terminal' || !node.sessionId) return node
+          const row = metadata.get(node.sessionId)
+          const title = (typeof row?.title === 'string' && row.title.trim()) || node.text
+          if (title !== node.text) {
+            changed = true
+            return { ...node, text: title }
+          }
+          return node
+        })
+        return changed ? next : items
       })
-      return changed ? next : items
     })
   }, [])
 

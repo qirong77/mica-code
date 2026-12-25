@@ -276,10 +276,8 @@ export function SidebarCardPopover({
       left = sidebarRightEdge(anchorEl) - CARD_GAP
       top = anchor.top
     }
-    if (left + wrap.width > window.innerWidth - 4)
-      left = Math.max(4, window.innerWidth - wrap.width - 4)
-    if (top + wrap.height > window.innerHeight - 4)
-      top = Math.max(4, window.innerHeight - wrap.height - 4)
+    left = Math.max(4, Math.min(left, window.innerWidth - wrap.width - 4))
+    top = Math.max(4, Math.min(top, window.innerHeight - wrap.height - 4))
     // 滚动时每帧都会重算：位置没变就别换对象，否则整张卡片跟着重渲染。
     setPos((previous) =>
       previous && previous.left === left && previous.top === top ? previous : { left, top }
@@ -300,9 +298,10 @@ export function SidebarCardPopover({
   return createPortal(
     <div
       ref={ref}
-      className={`fixed z-[10500] ${scroll ? 'overflow-y-auto' : 'overflow-visible'} ${
+      className={`mica-sidebar-popover fixed z-[10500] ${scroll ? 'overflow-y-auto' : 'overflow-visible'} ${
         placement === 'below' ? 'pt-1.5' : 'pl-1.5'
       }`}
+      data-placement={placement}
       // 卡片内容由插件决定，长的能有好几屏（一个排期卡片能列出十几天的节点）。宿主管的是
       // 这块容器，所以高度上限也在这里：超出窗口的部分在卡片内滚动，而不是被窗口边缘切掉。
       //

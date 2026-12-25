@@ -127,6 +127,12 @@ describe('侧栏会话筛选', () => {
     expect(css).toMatch(/\.session-filter-card\s*\{[^}]*position:\s*relative/)
   })
 
+  it('移动筛选按抽屉里搜索栏的宽度展开，不被抽屉左缘截断', () => {
+    expect(css).toMatch(/\[data-mobile\] \.session-search-bar\s*\{[^}]*position: relative/)
+    expect(css).toMatch(/\[data-mobile\] \.session-filter-anchor\s*\{[^}]*position: static/)
+    expect(css).toMatch(/\.session-filter-card-mobile\s*\{[^}]*width: min\(360px, 100%\)/)
+  })
+
   it('下拉弹层不会被卡片外层的滚动裁切切掉', () => {
     // 弹层绝对定位在卡片节点里，卡片的溢出必须交给它自己：外层一旦 overflow-y-auto，
     // 弹层就在卡片边框处被切掉，只剩头几条选项。

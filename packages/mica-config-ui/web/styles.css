@@ -612,6 +612,17 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     background: var(--bg);
   }
 
+  /* 只在内容区首次挂载时淡入。切换同页详情保留实例、焦点和滚动位置。 */
+  @media (prefers-reduced-motion: no-preference) {
+    .page-frame > .page-panel {
+      animation: mica-panel-in var(--motion-selection) var(--ease-soft) backwards;
+    }
+  }
+
+  @keyframes mica-panel-in {
+    from { opacity: 0.86; }
+  }
+
   .page-frame {
     container: settings-frame / inline-size;
     display: grid;
@@ -845,8 +856,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .collapsible-chevron {
     color: var(--text-faint);
     transition:
-      color 100ms ease,
-      transform 140ms ease;
+      color var(--motion-feedback) var(--ease-soft),
+      transform var(--motion-collapse) var(--ease-soft);
   }
 
   .collapsible-body {
@@ -4245,7 +4256,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   .provider-advanced > svg {
-    transition: transform var(--motion-base, 140ms) var(--ease-soft, ease);
+    transition: transform var(--motion-collapse) var(--ease-soft);
   }
 
   .provider-advanced[aria-expanded='true'] > svg {
@@ -5856,7 +5867,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   font-size: var(--text-ui);
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: color 120ms ease;
+  transition: color var(--motion-feedback) var(--ease-soft);
 }
 
 .prompt-control-toggle .ui-tag {
@@ -5877,20 +5888,19 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   flex: none;
   margin-left: auto;
   color: var(--text-faint);
-  transition: transform 140ms ease;
+  transition: transform var(--motion-collapse) var(--ease-soft);
 }
 
 .prompt-control-row.is-open .prompt-control-chevron {
   transform: rotate(90deg);
 }
 
-/* 展开/收起走一条高度过渡：0fr → 1fr 不用量高度，收起后编辑器才卸载。
-   服务商与提示词共用，时长与 useBodyAnimation 的 BODY_ANIMATION_MS 对齐。 */
+/* 展开时由浏览器接续当前高度，收起时 useBodyAnimation 等这条过渡真正结束。 */
 .settings-fold {
   display: grid;
   grid-template-rows: 0fr;
   overflow: hidden;
-  transition: grid-template-rows 160ms var(--ease-soft, cubic-bezier(0.22, 1, 0.36, 1));
+  transition: grid-template-rows var(--motion-collapse) var(--ease-soft);
 }
 
 .provider-clip {
@@ -5899,6 +5909,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
 .settings-fold.is-open {
   grid-template-rows: 1fr;
+}
+
+@starting-style {
+  .settings-fold.is-open[data-fold-enter] {
+    grid-template-rows: 0fr;
+  }
 }
 
 .prompt-control-body {
@@ -5959,6 +5975,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .collapsible-chevron,
   .entry-row-chevron,
   .provider-advanced > svg,
   .settings-fold,

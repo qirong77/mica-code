@@ -38,6 +38,7 @@ export type { ConfigWebThemeHost, ThemeOption, ThemePreference } from './theme.j
  */
 export { CapabilityList, CapabilityParameters } from './components/CapabilityList.js';
 export { SelectionRail } from './components/SelectionRail.js';
+export { useBodyAnimation } from './components/useBodyAnimation.js';
 export type { CapabilityGroupDef, CapabilityItem, CapabilityParameter } from './components/CapabilityList.js';
 export { applyGroupEnabled, buildCapabilitySections, capabilityToggleNames } from './capabilityGroups.js';
 export type { CapabilityGroupRef, CapabilitySection } from './capabilityGroups.js';

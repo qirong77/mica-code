@@ -178,7 +178,7 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
     setOpen(false);
   };
   // 悬停预览与底栏的项目目录 / 分支选择器同一套规则（见 renderer/src/hover-open.js）：
-  // 160ms 后展开、指针离开 600ms 后收起、焦点落进面板就交给用户。面板与判断都由宿主提供，
+  // 短暂停留后展开、焦点落进面板就交给用户。延迟与面板交互由宿主统一管理，
   // 插件只把按钮 ref 交出去。
   const hover = useHoverOpen({
     enabled: !isMobile && !busy,

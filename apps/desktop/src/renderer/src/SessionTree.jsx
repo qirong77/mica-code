@@ -58,6 +58,7 @@ import {
   sessionRowDropPosition
 } from './session-dnd'
 import { groupRecentRows } from './recent-buckets'
+import { useSessionLayout } from './use-session-layout'
 import {
   cwdLabel,
   ACTIVITY_LABELS,
@@ -900,6 +901,7 @@ function SessionTreeContent({
     }
     setOver(null)
   }
+
   useEffect(
     () => () => {
       if (overFrameRef.current != null) cancelAnimationFrame(overFrameRef.current)
@@ -955,7 +957,7 @@ function SessionTreeContent({
     [unread]
   )
 
-  const { groups: activityGroups, tasks, taskDrafts, taskIds, history, historyDrafts } = useMemo(
+  const currentFocus = useMemo(
     () => sessionFocusView({
       sessions: visibleSessions,
       drafts: draftTabs,
@@ -967,8 +969,7 @@ function SessionTreeContent({
     }),
     [visibleSessions, draftTabs, cwdFilter, filterMode, filterNow, rowStateOfSession, rowStateOfDraft]
   )
-  const activeGroup = activityGroups[activityFilter]
-  const taskCount = tasks.length + taskDrafts.length
+  const activityGroups = currentFocus.groups
 
   // 归属和拖放基于完整树；任务仅从展示列表中提到顶部，结束后仍在原来的分组。
   const roots = useMemo(() => sessionRoots(visibleSessions), [visibleSessions])
@@ -987,9 +988,39 @@ function SessionTreeContent({
       ),
     [sessions, effectiveSectionOf, pins, sortOrder.pinned]
   )
+  const allGroupSessions = useMemo(() => {
+    const map = new Map()
+    for (const session of visibleSessions) {
+      const { section, groupId } = effectiveSectionOf(session.id)
+      if (section !== 'project') continue
+      if (!map.has(groupId)) map.set(groupId, [])
+      map.get(groupId).push(session)
+    }
+    for (const [groupId, items] of map) {
+      map.set(groupId, orderSessions(items, sortOrder[`project:${groupId}`] || [], byUpdatedDesc))
+    }
+    return map
+  }, [visibleSessions, effectiveSectionOf, sortOrder])
+
+  // 锁住的是展示位置。状态统计、行内容和 drop 使用的完整清单仍取最新数据。
+  const currentLayout = useMemo(
+    () => ({ focus: currentFocus, sessions, pinned: pinnedAll, groups: allGroupSessions }),
+    [currentFocus, sessions, pinnedAll, allGroupSessions]
+  )
+  const { layout, capture } = useSessionLayout(currentLayout, {
+    busy: Boolean(drag || menu || editing),
+    scope: JSON.stringify([machineFilter, cwdFilter, filterMode, activityFilter, query, suspended])
+  })
+  const { tasks, taskDrafts, taskIds, history, historyDrafts } = layout.focus
+  const activeGroup = layout.focus.groups[activityFilter]
+  const taskCount = tasks.length + taskDrafts.length
+  const refreshedRows = useMemo(
+    () => (layout.sessions === sessions ? null : new Map(sessions.map((row) => [row.id, row]))),
+    [layout.sessions, sessions]
+  )
   const pinned = useMemo(
-    () => filterSessionsByMachine(pinnedAll, machineFilter, localMachineId).filter((row) => !taskIds.has(row.id)),
-    [localMachineId, machineFilter, pinnedAll, taskIds]
+    () => filterSessionsByMachine(layout.pinned, machineFilter, localMachineId).filter((row) => !taskIds.has(row.id)),
+    [localMachineId, machineFilter, layout.pinned, taskIds]
   )
   const recentCandidates = useMemo(
     () =>
@@ -1171,28 +1202,14 @@ function SessionTreeContent({
     return () => clearTimeout(timer)
   }, [reveal])
 
-  const allGroupSessions = useMemo(() => {
-    const map = new Map()
-    for (const session of visibleSessions) {
-      const { section, groupId } = effectiveSectionOf(session.id)
-      if (section !== 'project') continue
-      if (!map.has(groupId)) map.set(groupId, [])
-      map.get(groupId).push(session)
-    }
-    for (const [groupId, items] of map) {
-      map.set(groupId, orderSessions(items, sortOrder[`project:${groupId}`] || [], byUpdatedDesc))
-    }
-    return map
-  }, [visibleSessions, effectiveSectionOf, sortOrder])
-
   const groupSessions = useMemo(() => {
-    if (!taskIds.size) return allGroupSessions
+    if (!taskIds.size) return layout.groups
     const visible = new Map()
-    for (const [id, rows] of allGroupSessions) {
+    for (const [id, rows] of layout.groups) {
       visible.set(id, rows.filter((row) => !taskIds.has(row.id)))
     }
     return visible
-  }, [allGroupSessions, taskIds])
+  }, [layout.groups, taskIds])
 
   /** 分组里的渲染顺序（带派生嵌套）。归属与折叠状态仍来自上面那份平铺列表。 */
   const groupRows = useMemo(() => {
@@ -1921,7 +1938,7 @@ function SessionTreeContent({
    * 父会话在名称后显示折叠箭头，收起后状态由父行代显（与分组同一套规则）。
    */
   const renderSessionRow = (
-    session,
+    positionedRow,
     indent,
     section,
     groupId = null,
@@ -1929,6 +1946,8 @@ function SessionTreeContent({
     filtered = false,
     inTasks = false
   ) => {
+    const session = refreshedRows ? refreshedRows.get(positionedRow.id) : positionedRow
+    if (!session) return null
     const nodeId = openBySession[session.id]
     // 右侧笔记覆盖会话但不卸载它。选中态只应指向当前可见内容。
     const active = !activeDocumentId && !!nodeId && activeSessionId === session.id
@@ -2635,6 +2654,8 @@ function SessionTreeContent({
           data-dragging={drag ? true : undefined}
           aria-busy={busy || undefined}
           onKeyDown={onTreeKeyDown}
+          onPointerDownCapture={capture}
+          onKeyDownCapture={capture}
           // 有效落点会 stopPropagation；行间空白、源行和不可接收的区域都清掉旧提示。
           onDragOver={drag ? () => publishDropTarget(null) : undefined}
           onDragLeave={(event) => {
@@ -2882,8 +2903,8 @@ function SessionTreeContent({
                   hiddenState: hiddenStates.pinned,
                   meta: sectionMeta.pinned
                 })}
-                {sectionOpen('pinned') &&
-                  (pinned.length ? (
+                <Collapse open={sectionOpen('pinned')}>
+                  {() => pinned.length ? (
                     <ul role="tree" className="flex flex-col gap-px">
                       {pinnedRows.map((row) =>
                         renderSessionRow(row.session, 0, 'pinned', null, row)
@@ -2896,7 +2917,8 @@ function SessionTreeContent({
                     >
                       {tasks.some((row) => pins[row.id]) ? '置顶会话已在当前任务中显示。' : '暂无置顶会话。'}
                     </p>
-                  ))}
+                  )}
+                </Collapse>
               </section>
 
               <section>
@@ -2909,8 +2931,8 @@ function SessionTreeContent({
                   hiddenState: hiddenStates.project,
                   meta: sectionMeta.project
                 })}
-                {sectionOpen('project') &&
-                  (projects?.groups?.length ? (
+                <Collapse open={sectionOpen('project')}>
+                  {() => projects?.groups?.length ? (
                     <ul role="tree" className="flex flex-col gap-px">
                       {childGroups(projects, null).map((group) => renderGroup(group))}
                     </ul>
@@ -2921,7 +2943,8 @@ function SessionTreeContent({
                     >
                       暂无项目分组，先新建一个分组。
                     </p>
-                  ))}
+                  )}
+                </Collapse>
               </section>
 
               <section>
@@ -2938,8 +2961,8 @@ function SessionTreeContent({
                   hiddenState: hiddenStates.recent,
                   meta: sectionMeta.recent
                 })}
-                {sectionOpen('recent') &&
-                  (recentList.length || rootDrafts.length || documents.length > 0 ? (
+                <Collapse open={sectionOpen('recent')}>
+                  {() => recentList.length || rootDrafts.length || documents.length > 0 ? (
                     <>
                       <ul role="tree" className="flex flex-col gap-px">
                         {/* 文本文件排在最近会话之前：它们是用户自己摆在这里的参照物（笔记、
@@ -2982,7 +3005,8 @@ function SessionTreeContent({
                         ? `这台机器暂无最近会话；另有 ${hiddenByMachineCount} 条属于其他机器。`
                         : '暂无最近会话。'}
                     </p>
-                  ))}
+                  )}
+                </Collapse>
               </section>
             </div>
           )}

@@ -84,6 +84,15 @@ body.mica-arco-theme,
   --mica-menu-row-height: 28px;
   --mica-menu-icon-size: 16px;
   --mica-ui-search: var(--mica-ui-compact);
+  /* 桌面、独立 Config 和 portal 共用的交互时长。同一动作只在一层播放。 */
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-feedback: 80ms;
+  --motion-selection: 120ms;
+  --motion-popover: 140ms;
+  --motion-collapse: 160ms;
+  --motion-enter: 180ms;
+  --motion-exit: 110ms;
   --mica-arco-placeholder: color-mix(in srgb, var(--mica-arco-text) var(--mica-hint-ink, 85%), var(--mica-arco-bg));
   --color-white: #fff;
   --color-black: #000;
@@ -631,7 +640,7 @@ html[data-appearance='light'] .mica-menu {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-  transition: background 80ms ease;
+  transition: background-color var(--motion-feedback) var(--ease-soft);
   -webkit-user-select: text;
   user-select: text;
 }
@@ -1206,22 +1215,11 @@ html[data-appearance='light'] .mica-menu {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .arco-icon-loading {
-    animation: none;
-  }
-}
-
-/* 弹窗动效：Arco 默认 400ms、从 0.5 倍带 1.3 过冲地弹出来。界面其余部分都是
-   140~200ms 的软曲线，弹窗这一下就显出「卡通」味。收成 200ms、从 0.96 起、不过冲，
-   遮罩同步淡入；退出比进入再快一档，读起来是「撤走」而不是「慢慢消失」。
-
-   Arco 自己的规则在 `layer(mica-arco)` 里，这里不分层——未分层规则天然压过分层规则，
-   不需要 `!important`。弹窗 portal 到 body，所以这些选择器不能写进 `@scope`。 */
+/* Arco 保留焦点锁与生命周期。弹窗和遮罩同步进入，宿主直接卸载时不额外等待退出。 */
 .arco-modal-wrapper .zoomModal-enter,
 .arco-modal-wrapper .zoomModal-appear {
   opacity: 0;
-  transform: scale(0.96);
+  transform: scale(0.985);
 }
 
 .arco-modal-wrapper .zoomModal-enter-active,
@@ -1229,8 +1227,8 @@ html[data-appearance='light'] .mica-menu {
   opacity: 1;
   transform: scale(1);
   transition:
-    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity var(--motion-enter) var(--ease-soft),
+    transform var(--motion-enter) var(--ease-soft);
 }
 
 .arco-modal-wrapper .zoomModal-exit {
@@ -1240,17 +1238,57 @@ html[data-appearance='light'] .mica-menu {
 
 .arco-modal-wrapper .zoomModal-exit-active {
   opacity: 0;
-  transform: scale(0.97);
+  transform: scale(0.99);
   transition:
-    opacity 140ms cubic-bezier(0.4, 0, 1, 1),
-    transform 140ms cubic-bezier(0.4, 0, 1, 1);
+    opacity var(--motion-exit) var(--ease-exit),
+    transform var(--motion-exit) var(--ease-exit);
 }
 
 .arco-modal-mask.fadeModal-enter-active,
 .arco-modal-mask.fadeModal-appear-active {
-  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity var(--motion-enter) var(--ease-soft);
 }
 
 .arco-modal-mask.fadeModal-exit-active {
-  transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1);
+  transition: opacity var(--motion-exit) var(--ease-exit);
+}
+
+/* 控件立即响应；不在定位外壳加 transform，也不改 Trigger 的可点击时间。 */
+.mica-config-ui :is(.nav-item, .entry-row-toggle, .session-tab, .capability-info, .arco-btn, .arco-select-option) {
+  transition-property: background-color, color, border-color;
+  transition-duration: var(--motion-feedback);
+  transition-timing-function: var(--ease-soft);
+}
+
+.mica-config-ui :is(.nav-item, .entry-row-toggle, .arco-btn, .arco-select-option):active {
+  transition-duration: 0s;
+}
+
+.mica-config-ui .arco-collapse-item-content {
+  transition: height var(--motion-collapse) var(--ease-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arco-icon-loading {
+    animation: none;
+  }
+
+  /* 独立设置页没有桌面端的兜底。作用域内统一覆盖，新增控件也无需单独列出。
+     Arco Collapse 用 transitionend 将高度还原为 auto，保留一个最短过渡。 */
+  .mica-config-ui *,
+  .mica-config-ui *::before,
+  .mica-config-ui *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+
+  .mica-config-ui .arco-collapse-item-content {
+    transition: height 1ms linear !important;
+  }
+
+  .mica-config-ui :is(.arco-modal-wrapper [data-mica-config-modal], .arco-modal-mask) {
+    opacity: 1;
+    transform: none;
+  }
 }

@@ -85,11 +85,11 @@
 
 .session-tree-section,
 button.session-tree-row {
-  transition: background-color var(--motion-fast) var(--ease-soft);
+  transition: background-color var(--motion-feedback) var(--ease-soft);
 }
 
 .session-section-toggle {
-  transition: color var(--motion-fast) var(--ease-soft);
+  transition: color var(--motion-feedback) var(--ease-soft);
 }
 
 .session-tree-scroll:not([data-dragging])
@@ -167,6 +167,12 @@ button.session-tree-row {
   box-shadow: none;
 }
 
+/* 外部定位先拿到最终布局再 scrollIntoView。拖动时落点同样不能追着动画跑。 */
+.session-tree-scroll[data-dragging] .motion-collapse,
+.session-tree-scroll .motion-collapse.is-expanded:has(.session-row-flash) {
+  transition: none;
+}
+
 .session-drop-bar {
   z-index: 1;
 }
@@ -203,12 +209,24 @@ button.session-tree-row {
   line-height: 1.5;
 }
 
+/* 手机抽屉通常比视口窄。让整条搜索栏作为定位和宽度参照，保留下拉的溢出空间。 */
+.session-tree-scroll[data-mobile] .session-search-bar {
+  position: relative;
+}
+
+.session-tree-scroll[data-mobile] .session-filter-anchor {
+  position: static;
+}
+
 .session-filter-card-mobile {
   position: absolute;
   z-index: 30;
   top: calc(100% + 6px);
   right: 0;
-  width: min(360px, calc(100vw - 20px));
+  width: min(360px, 100%);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px;
+  gap: 12px;
 }
 
 .session-filter-card-head {
@@ -276,7 +294,7 @@ button.session-tree-row {
   background: var(--color-overlay);
   border: 1px solid transparent;
   border-radius: 7px;
-  transition: background-color var(--motion-fast), border-color var(--motion-base);
+  transition: background-color var(--motion-feedback), border-color var(--motion-base);
 }
 
 .session-search-bar:focus-within {
@@ -352,7 +370,7 @@ button.session-tree-row {
   font-size: 12px;
   color: var(--color-fg-soft);
   border-radius: 5px;
-  transition: background-color var(--motion-fast), color var(--motion-fast);
+  transition: background-color var(--motion-feedback), color var(--motion-feedback);
 }
 
 .session-scope-summary button {
@@ -422,7 +440,7 @@ button.session-tree-row {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--motion-fast) var(--ease-soft);
+  transition: color var(--motion-feedback) var(--ease-soft);
 }
 
 .session-time-range > button[aria-haspopup] {
@@ -560,7 +578,7 @@ button.session-tree-row {
    选项按钮本身保持透明，不再只亮到删除按钮左边为止。 */
 .annotation-menu-row {
   border-radius: 4px;
-  transition: background-color var(--motion-fast) var(--ease-soft);
+  transition: background-color var(--motion-feedback) var(--ease-soft);
 }
 
 .annotation-menu-row:hover,
@@ -584,8 +602,8 @@ button.session-tree-row {
   border-radius: 4px;
   color: var(--color-fg-muted);
   transition:
-    background-color var(--motion-fast) var(--ease-soft),
-    color var(--motion-fast) var(--ease-soft);
+    background-color var(--motion-feedback) var(--ease-soft),
+    color var(--motion-feedback) var(--ease-soft);
 }
 
 .annotation-menu-row .annotation-menu-remove:hover,
