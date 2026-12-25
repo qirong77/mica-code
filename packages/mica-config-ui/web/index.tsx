@@ -37,6 +37,7 @@ export type { ConfigWebThemeHost, ThemeOption, ThemePreference } from './theme.j
  * 就能拿到与设置页完全一致的形态，不用另写一套。
  */
 export { CapabilityList, CapabilityParameters } from './components/CapabilityList.js';
+export { SelectionRail } from './components/SelectionRail.js';
 export type { CapabilityGroupDef, CapabilityItem, CapabilityParameter } from './components/CapabilityList.js';
 export { applyGroupEnabled, buildCapabilitySections, capabilityToggleNames } from './capabilityGroups.js';
 export type { CapabilityGroupRef, CapabilitySection } from './capabilityGroups.js';
@@ -61,7 +62,7 @@ export { Modal } from './components/Modal.js';
 export { Cascader, Input, InputNumber, Select } from './components/ArcoSettings.js';
 export { ArcoAction, ArcoPopover, ArcoProvider, ArcoTooltip } from './components/ArcoSettings.js';
 /** Shared action-menu surface and rows for host popovers and iframe portals. */
-export { MenuList, MenuItem, MenuSeparator } from './components/ActionMenu.js';
+export { MenuList, MenuItem, MenuSeparator, MenuSubmenu } from './components/ActionMenu.js';
 export type { MenuListProps, MenuItemProps } from './components/ActionMenu.js';
 /** 可点击行上的文字拖选：行动作在 onClick 侧调它判断这次点击是不是「拖选后松手」。 */
 export { clickCameFromTextSelection, hasTextSelectionWithin, refocusPickerInputOnKeyDown } from './textSelection.js';

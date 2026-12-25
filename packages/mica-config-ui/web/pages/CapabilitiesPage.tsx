@@ -305,7 +305,7 @@ export function CapabilitiesPage({
   return (
     <PageFrame
       title="Capabilities"
-      description={L.description}
+      description={L.description[tab]}
       path={
         tab === 'prompts' ? 'settings://prompt-controls' : 'settings://config#capabilityDefaults'
       }
@@ -319,7 +319,6 @@ export function CapabilitiesPage({
       }
     >
       <div className="capability-page">
-        <p className="capability-note">{L.defaultsNote}</p>
         {error ? <Alert message={error} /> : null}
         {capabilitySave.error || promptSave.error || draftError ? (
           <div className="capability-save-error">
@@ -366,7 +365,7 @@ export function CapabilitiesPage({
               onGroupChange={() => {}}
               counts={counts}
               items={items}
-              countLabel={`${items.filter((item) => !disabled.includes(item.name)).length} / ${items.length} 默认注入`}
+              countLabel={`${counts[tab]} ${tab === 'skills' ? L.defaultInjected : L.defaultEnabled}`}
               disabled={loading}
               isEnabled={(name) => !disabled.includes(name)}
               onToggle={(name, enabled) => toggleNames(capabilityToggleNames(items, name), enabled)}

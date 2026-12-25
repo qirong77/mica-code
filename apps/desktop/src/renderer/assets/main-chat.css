@@ -726,7 +726,7 @@ html .main-chat .chat-selection-bar {
     0 1px 2px var(--composer-shadow-ink),
     0 4px 9px -5px var(--composer-shadow-ink),
     0 9px 17px -12px var(--composer-shadow-ink);
-  transition: border-color var(--motion-base) var(--ease-soft), box-shadow var(--motion-base) var(--ease-soft);
+  transition: border-color var(--motion-base) var(--ease-soft);
 }
 
 .chat-composer[data-drop]::after {
@@ -748,11 +748,9 @@ html[data-appearance='light'] .main-chat .chat-composer {
   --composer-shadow-ink: rgb(0 0 0 / 5%);
 }
 
-/* 仅编辑文字时提亮外缘，点开模型或菜单不触发。 */
+/* 输入时只把中性描边从 72% 恢复到常规强度，不加光圈或改变阴影。 */
 :where(.main-chat) .chat-composer:has(.chat-composer-input :focus) {
-  border-color: color-mix(in srgb, var(--color-accent) 50%, var(--color-line));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 7%, transparent),
-    0 5px 16px -6px var(--composer-shadow-ink);
+  border-color: var(--color-line);
 }
 .main-chat .chat-composer-input > textarea:focus,
 .main-chat .chat-composer-input > textarea:focus-visible {

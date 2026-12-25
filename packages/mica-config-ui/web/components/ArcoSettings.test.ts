@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ArcoAction, arcoPopupContainer, ArcoSettings, Select } from './ArcoSettings.js';
 import { ProviderEditor } from './ProviderEditor.js';
+import { SettingRow } from './Ui.js';
 import { PROVIDER_PROTOCOLS } from '@packages/mica-config/providerProtocol.js';
 import { providerProtocolLabel } from '../labels.js';
 
@@ -55,12 +56,45 @@ describe('Arco 配置页试验', () => {
     }
   });
 
+  it('字段说明是独立的可聚焦操作，校验错误和链接仍然在控件下方', () => {
+    const text = '开启后不会出现在模型选择中，也不会发送请求。';
+    const row = (hint: React.ReactNode) => renderToStaticMarkup(
+      createElement(SettingRow, { label: '隐藏入口', htmlFor: 'field', hint, error: '请检查', children: '开关' }),
+    );
+    const plain = row(text);
+    expect(plain).toMatch(/隐藏入口<\/label><button[^>]*aria-label="隐藏入口说明"/);
+    expect(plain).toContain('aria-expanded="false"');
+    const id = plain.match(/aria-describedby="([^"]+)"/)?.[1];
+    expect(plain).toContain(`<span id="${id}" hidden="">${text}</span>`);
+    expect(plain).not.toContain('setting-row-hint');
+    expect(plain).toContain('开关<span class="setting-row-error">请检查</span>');
+    const rich = row(createElement('a', { href: '#docs' }, '查看说明'));
+    expect(rich).toContain('开关<span class="setting-row-hint"><a href="#docs">查看说明</a>');
+    expect(rich).not.toContain('setting-help');
+  });
+
   it('仍默认收起；错误强制展开并交给 Arco 显示输入错误', () => {
-    expect(renderProvider({ expanded: false })).not.toContain('entry-row-body');
+    const summary = renderProvider({ expanded: false });
+    expect(summary).not.toContain('entry-row-body');
+    expect(summary).not.toContain('删除服务商');
+    expect(summary).not.toContain(BASE_RAW.api_key);
+    expect(summary).toContain('1 个模型');
     const html = renderProvider({ expanded: false, hasError: true, errorFor: () => '必填' });
     expect(html).toContain('entry-row-body');
     expect(html).toContain('arco-input-error');
     expect(html).toContain('待修正');
+  });
+
+  it('请求头默认收在高级设置中，错误同时展开服务商和请求头', () => {
+    expect(renderProvider()).toContain('hidden="" class="provider-headers"');
+    const html = renderProvider({
+      expanded: false,
+      hasError: true,
+      errorFor: (field) => (field === 'headers' ? '请求头的值里不能有换行' : undefined),
+    });
+    expect(html).toContain('class="provider-headers"');
+    expect(html).not.toContain('hidden="" class="provider-headers"');
+    expect(html).toContain('请求头的值里不能有换行');
   });
 
   it('禁用时不能移除模型，且删除服务商按钮仍有可访问名称', () => {
@@ -209,6 +243,16 @@ describe('Arco 配置页试验', () => {
     expect(light).toContain('--mica-arco-text-disabled: color-mix(');
     expect(light).toContain('--mica-arco-accent-solid: color-mix(in srgb, var(--mica-arco-accent) 90%, #000)');
     expect(css).toContain('--primary-6: from var(--mica-arco-accent-solid) r g b');
+  });
+
+  it('禁用输入和下拉保留常规描边，带前后缀的输入只画外框', () => {
+    const css = readFileSync(new URL('../arco-settings.css', import.meta.url), 'utf8');
+    const rule = css.match(/:is\(([^{}]*\.arco-select-disabled \.arco-select-view[^{}]*)\)\s*\{([^}]+)\}/);
+    expect(rule?.[1]).toContain('.arco-input-disabled:not(.arco-input-inner-wrapper .arco-input)');
+    expect(rule?.[1]).toContain('.arco-input-inner-wrapper-disabled');
+    expect(rule?.[1]).toContain('.arco-textarea-disabled');
+    expect(rule?.[2]).toContain('border-color: var(--field-error, var(--mica-arco-line))');
+    expect(rule?.[2]).toContain('background: var(--mica-arco-panel)');
   });
 
   it('悬停层共享触发延迟，内容一出现就允许鼠标移入，不等待默认动画', () => {

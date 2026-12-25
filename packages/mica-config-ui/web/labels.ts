@@ -7,6 +7,9 @@
 
 export const SETTINGS_LABELS = {
   search: 'Search settings',
+  fieldHelp: (name: string) => `${name}说明`,
+  modelHint: '填上这个服务商提供的模型名，至少一个才能发消息。',
+  modelPlaceholder: '模型名，回车添加',
   results: 'Settings results',
   noResults: 'No matching settings',
   retry: 'Try “model”, proxy, or MCP',
@@ -28,15 +31,21 @@ export const ROLE_LABELS = {
 };
 
 export const CAPABILITY_LABELS = {
-  description: '查看 Agent 的工具、技能、插件与完整提示词，按来源控制提示词注入',
+  description: {
+    prompts: '拖动调整顺序，展开编辑正文。更改从所有会话的下一轮开始生效。',
+    tools: '选择默认启用的工具。未单独设置的会话跟随这里的选择。',
+    skills: '默认注入只影响提示词中的技能索引。关闭后仍可用 / 选择或点名加载。',
+    mcpServers: '未单独设置的会话使用默认启用的服务器。连接状态来自当前会话。',
+  },
   plugins: 'Plugins',
   prompts: '提示词控制',
   tools: 'Tools',
   skills: 'Skills',
   mcpServers: 'MCP servers',
-  promptScope: '提示词开关与正文覆盖对所有会话生效，从下一轮开始应用；关闭注入后，插件的工具仍可使用。',
-  defaultsNote:
-    '这里调整默认能力；未单独定制的会话会跟随默认值。插件贡献的工具、技能与动态提示词都在这一页查看和开关。Skills 的开关是「默认注入」：关掉只是不列进系统提示词的 skills 索引，输入框 `/` 里仍能选到、显式点名时仍能加载。',
+  defaultEnabled: '默认启用',
+  defaultInjected: '默认注入',
+  onlyDisabled: '只看关闭项',
+  noneDisabled: '没有关闭项',
   noRuntime: '在桌面端打开一条会话后，可在这里查看这一轮实际拼装的提示词与每段的来源。',
   restore: '恢复原文',
   injection: '提示词注入',

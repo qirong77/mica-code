@@ -110,6 +110,18 @@ describe('planSessionReveal', () => {
     expect(plan.recentLimit).toBe(2)
   })
 
+  it('pages a child independently while its parent is in current tasks', () => {
+    const sessions = [session('a'), session('p'), session('c', { parentSessionId: 'p' })]
+    const plan = planSessionReveal({
+      sessionId: 'c',
+      sessions,
+      recentCandidates: [sessions[0], sessions[2]],
+      recentRoots: new Map([['a', 'a'], ['c', 'c']]),
+      recentLimit: 1
+    })
+    expect(plan.recentLimit).toBe(2)
+  })
+
   it('follows the section of the tree root for derived sessions', () => {
     const sessions = [session('root'), session('child', { parentSessionId: 'root' })]
     const plan = planSessionReveal({

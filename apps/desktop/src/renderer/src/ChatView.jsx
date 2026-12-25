@@ -73,13 +73,13 @@ import {
   Input,
   MenuItem,
   MenuList,
+  MenuSubmenu,
   PluginIcon,
   QrCode,
   resolvePluginIcon
 } from '@mica-config-ui/web'
 import { ChatLink, ChatPathContext, PathText, PathToken } from './PathToken'
 import { ConversationMenu, ConversationMenuRow, ConversationMenuSeparator } from './ConversationMenu'
-import { FloatingMenu } from './FloatingMenu'
 import { composerDropText, droppedFilePaths } from './composer-drop'
 import { useHoverOpen } from './hover-open'
 import { ChatFind } from './ChatFind'
@@ -4846,15 +4846,23 @@ export function ChatView({
   const mobileRolePicker = isMobile && picker?.kind === 'role'
   const moreVisible = Boolean(moreOpen || mobileRolePicker)
   const moreSubmenuRef = useRef(null)
+  const focusMoreSubmenu = useRef(false)
   const moreSubmenuSeq = useRef(0)
-  const moreSubmenuOpenTimer = useRef(null)
-  const moreSubmenuCloseTimer = useRef(null)
   const closeMoreSubmenu = useCallback(() => {
-    clearTimeout(moreSubmenuOpenTimer.current)
-    clearTimeout(moreSubmenuCloseTimer.current)
+    focusMoreSubmenu.current = false
     moreSubmenuSeq.current += 1
     setMoreSubmenu(null)
   }, [])
+  const returnToMoreMenu = () => {
+    moreRoot.current?.querySelector('.chat-composer-more-menu [aria-expanded="true"]')?.focus({ preventScroll: true })
+    closeMoreSubmenu()
+  }
+  const enterMoreSubmenu = (event) => {
+    focusMoreSubmenu.current = event.detail === 0
+    if (focusMoreSubmenu.current && event.currentTarget.getAttribute('aria-expanded') === 'true') {
+      moreSubmenuRef.current?.querySelector('button:enabled')?.focus()
+    }
+  }
   const closeMore = () => {
     clearTimeout(moreHoverTimer.current)
     closeMoreSubmenu()
@@ -4867,6 +4875,7 @@ export function ChatView({
     ref: moreRoot,
     ignoreRef: moreSubmenuRef,
     onDismiss: (event) => {
+      if (!isMobile && moreSubmenu && event?.key === 'Escape') return returnToMoreMenu()
       closeMore()
       if (event?.key === 'Escape' && moreRoot.current?.contains(document.activeElement)) {
         moreTrigger.current?.focus({ preventScroll: true })
@@ -4878,18 +4887,17 @@ export function ChatView({
       setMoreOpen(null)
       closeMoreSubmenu()
     }
-    return () => {
-      clearTimeout(moreHoverTimer.current)
-      clearTimeout(moreSubmenuOpenTimer.current)
-      clearTimeout(moreSubmenuCloseTimer.current)
-    }
+    return () => clearTimeout(moreHoverTimer.current)
   }, [visible, closeMoreSubmenu])
+  useEffect(() => {
+    if (!moreOpen) closeMoreSubmenu()
+  }, [moreOpen, closeMoreSubmenu])
 
   // 二级菜单：缓存里已有这份视图（状态行 / 抽屉问过的那份）就直接画出来，只有冷缓存
   // 才占位显示「正在读取…」；缓存过期先画旧的再后台刷新。慢请求回来时若已经换了
   // 别的入口（seq 变了）就丢掉。
   const fetchMoreSubmenu = useCallback(
-    async (panel, x, y) => {
+    async (panel) => {
       const seq = (moreSubmenuSeq.current += 1)
       const context = panelViewContext(nodeId, sessionIdRef.current || null, cwdRef.current || null, activeRole || null)
       const cached = readPanelSubmenu(context, panel.id)
@@ -4899,8 +4907,6 @@ export function ChatView({
           setMoreSubmenu({
             kind: 'panel',
             panelId: panel.id,
-            x,
-            y,
             loading: false,
             items: [],
             note: '暂时没有可选项',
@@ -4911,8 +4917,6 @@ export function ChatView({
         setMoreSubmenu({
           kind: 'panel',
           panelId: panel.id,
-          x,
-          y,
           loading: false,
           items: Array.isArray(submenu.items) ? submenu.items : [],
           note: submenu.note || '',
@@ -4926,8 +4930,6 @@ export function ChatView({
         setMoreSubmenu({
           kind: 'panel',
           panelId: panel.id,
-          x,
-          y,
           loading: true,
           items: [],
           note: '',
@@ -4957,30 +4959,12 @@ export function ChatView({
     },
     [nodeId, activeRole]
   )
-  const openMoreSubmenu = useCallback(
-    (panel, anchor) => {
-      const rect = anchor?.getBoundingClientRect?.()
-      if (!rect) return
-      void fetchMoreSubmenu(panel, Math.round(rect.right + 4), Math.round(rect.top))
-    },
-    [fetchMoreSubmenu]
-  )
-  const scheduleMoreSubmenu = (panel, anchor) => {
-    clearTimeout(moreSubmenuOpenTimer.current)
-    clearTimeout(moreSubmenuCloseTimer.current)
-    moreSubmenuOpenTimer.current = setTimeout(() => openMoreSubmenu(panel, anchor), 120)
-  }
-  const scheduleCloseMoreSubmenu = () => {
-    clearTimeout(moreSubmenuOpenTimer.current)
-    clearTimeout(moreSubmenuCloseTimer.current)
-    moreSubmenuCloseTimer.current = setTimeout(() => closeMoreSubmenu(), 200)
-  }
   // 「+」菜单里的「切换角色」走同一套二级菜单（与 Thread 等插件面板一致的级联展开）：
   // 条目来自 `window.mica.chat.roles()`，当前角色打勾。角色列表在本地、很便宜，仍在
   // 内存里留一份：划开菜单先画上次那份，再后台刷新。
   const roleMenuCacheRef = useRef(null)
   const fetchRoleSubmenu = useCallback(
-    async (x, y) => {
+    async () => {
       const seq = (moreSubmenuSeq.current += 1)
       const cached = roleMenuCacheRef.current
       const show = (options) => {
@@ -4988,8 +4972,6 @@ export function ChatView({
         setMoreSubmenu({
           kind: 'role',
           panelId: null,
-          x,
-          y,
           loading: false,
           items: options.map((option) => ({
             action: 'role',
@@ -5007,8 +4989,6 @@ export function ChatView({
         setMoreSubmenu({
           kind: 'role',
           panelId: null,
-          x,
-          y,
           loading: true,
           items: [],
           note: '',
@@ -5028,8 +5008,6 @@ export function ChatView({
           setMoreSubmenu({
             kind: 'role',
             panelId: null,
-            x,
-            y,
             loading: false,
             items: [],
             note: result?.error || '加载失败',
@@ -5327,26 +5305,6 @@ export function ChatView({
     },
     [updateMessages]
   )
-
-  /** 打开「切换角色」的二级菜单（锚点是菜单行本身，和插件面板同一套定位）。 */
-  const openRoleSubmenu = useCallback(
-    (anchor, { notifyBlocked = false } = {}) => {
-      if (shareView || roleLocked) return
-      if (running) {
-        if (notifyBlocked) appendNotice('当前 turn 仍在运行，请完成或停止后再切换')
-        return
-      }
-      const rect = anchor?.getBoundingClientRect?.()
-      if (!rect) return
-      void fetchRoleSubmenu(Math.round(rect.right + 4), Math.round(rect.top))
-    },
-    [appendNotice, fetchRoleSubmenu, roleLocked, running, shareView]
-  )
-  const scheduleRoleSubmenu = (anchor) => {
-    clearTimeout(moreSubmenuOpenTimer.current)
-    clearTimeout(moreSubmenuCloseTimer.current)
-    moreSubmenuOpenTimer.current = setTimeout(() => openRoleSubmenu(anchor), 120)
-  }
 
   const appendTurnFailureNotice = useCallback(
     (text) => {
@@ -9383,6 +9341,59 @@ export function ChatView({
         error: moreSubmenu.note,
         onSelect: (item) => void runMoreSubmenuItem(mobilePanel, item)
       }
+  // Arco Dropdown 管悬停、点击和侧向定位。只把正在展开的那份数据交给对应入口。
+  const submenuList = !isMobile && moreSubmenu ? (
+    <MenuList
+      ref={moreSubmenuRef}
+      className="chat-composer-submenu"
+      aria-label={moreSubmenu.kind === 'role' ? '切换角色' : '二级菜单'}
+      autoFocus={focusMoreSubmenu.current && !moreSubmenu.loading}
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowLeft') return
+        event.preventDefault()
+        event.stopPropagation()
+        returnToMoreMenu()
+      }}
+      onClose={closeMore}
+    >
+      {moreSubmenu.loading ? (
+        <span className="plugin-menu-loading">正在读取…</span>
+      ) : moreSubmenu.items.length === 0 ? (
+        <span className="plugin-menu-loading">
+          {moreSubmenu.note || '暂时没有可选项'}
+        </span>
+      ) : (
+        moreSubmenu.items.map((item, index) => (
+          <MenuItem
+            key={`${item.action}:${item.key || ''}:${index}`}
+            className="mica-picker-row"
+            disabled={item.disabled === true}
+            danger={item.tone === 'danger'}
+            icon={<IconCheck size={14} visibility={item.selected ? 'visible' : 'hidden'} />}
+            onClick={() => {
+              if (moreSubmenu.kind === 'role') {
+                if (shareView || item.disabled === true) return
+                closeMore()
+                chooseRole(item.key)
+                return
+              }
+              const panel = pluginPanels.find(
+                (entry) => entry.id === moreSubmenu.panelId
+              )
+              if (panel) void runMoreSubmenuItem(panel, item)
+            }}
+          >
+            <span className="mica-picker-label chat-composer-submenu-label">
+              {item.label}
+            </span>
+            {item.hint && (
+              <span className="chat-composer-submenu-hint">{item.hint}</span>
+            )}
+          </MenuItem>
+        ))
+      )}
+    </MenuList>
+  ) : null
   // 待生效角色能不能在标签上用 × 取消：覆盖层选了个跟已落盘角色不一样的、且这一轮
   // 没在跑（跑起来之后这次选择就要进提示词了，不能半路撤）。
   const roleClearable = Boolean(
@@ -9990,6 +10001,11 @@ export function ChatView({
                           className="chat-composer-more-menu mica-picker-surface"
                           aria-label="添加附件或使用插件"
                           autoFocus={moreOpen === 'keyboard'}
+                          onKeyDown={(event) => {
+                            if (isMobile || event.key !== 'ArrowRight' || !event.target.matches('[aria-haspopup="menu"]')) return
+                            event.preventDefault()
+                            event.target.click()
+                          }}
                           onClose={() => {
                             closeMore()
                             moreTrigger.current?.focus({ preventScroll: true })
@@ -10018,17 +10034,12 @@ export function ChatView({
                           >
                             <span className="mica-picker-label">会话设置</span>
                           </MenuItem>
-                          <div
-                            className="chat-composer-submenu-anchor"
-                            onPointerEnter={(event) => {
-                              if (isMobile || shareView || roleLocked || event.pointerType === 'touch') return
-                              scheduleRoleSubmenu(
-                                event.currentTarget.firstElementChild || event.currentTarget
-                              )
-                            }}
-                            onPointerLeave={(event) => {
-                              if (isMobile || event.pointerType === 'touch') return
-                              scheduleCloseMoreSubmenu()
+                          <MenuSubmenu
+                            popupVisible={moreSubmenu?.kind === 'role'}
+                            droplist={isMobile || running ? undefined : submenuList}
+                            onVisibleChange={(open) => {
+                              if (!open) closeMoreSubmenu()
+                              else if (!shareView && !roleLocked && !running) void fetchRoleSubmenu()
                             }}
                           >
                             <MenuItem
@@ -10045,16 +10056,13 @@ export function ChatView({
                               aria-haspopup="menu"
                               aria-expanded={moreSubmenu?.kind === 'role'}
                               onClick={(event) => {
-                                if (shareView) return
+                                if (shareView || roleLocked) return
                                 if (isMobile) {
                                   closeMore()
                                   openPicker('role')
-                                  return
-                                }
-                                event.stopPropagation()
-                                // 悬停已经把它展开了：点击只保持展开，不再切换关闭（移开指针自己会收）。
-                                if (moreSubmenu?.kind === 'role') return
-                                openRoleSubmenu(event.currentTarget, { notifyBlocked: true })
+                                } else if (running) {
+                                  appendNotice('当前 turn 仍在运行，请完成或停止后再切换')
+                                } else enterMoreSubmenu(event)
                               }}
                             >
                               <span className="mica-picker-label">
@@ -10066,7 +10074,7 @@ export function ChatView({
                                 aria-hidden="true"
                               />
                             </MenuItem>
-                          </div>
+                          </MenuSubmenu>
                           {/* 插件面板的入口在这里也要有：工具栏只在插件给了快捷按钮
                           时才出现，而「配置」这类常见用途不一定需要一个常驻按钮。入口来自清单
                           （`desktop.panel`），宿主不认识任何具体插件。 */}
@@ -10074,19 +10082,13 @@ export function ChatView({
                             .filter((panel) => panel.menu !== false)
                             .map((panel) =>
                               panel.submenu ? (
-                                <div
+                                <MenuSubmenu
                                   key={`panel-${panel.id}`}
-                                  className="chat-composer-submenu-anchor"
-                                  onPointerEnter={(event) => {
-                                    if (shareView || isMobile || event.pointerType === 'touch') return
-                                    scheduleMoreSubmenu(
-                                      panel,
-                                      event.currentTarget.firstElementChild || event.currentTarget
-                                    )
-                                  }}
-                                  onPointerLeave={(event) => {
-                                    if (isMobile || event.pointerType === 'touch') return
-                                    scheduleCloseMoreSubmenu()
+                                  popupVisible={moreSubmenu?.panelId === panel.id}
+                                  droplist={isMobile ? undefined : submenuList}
+                                  onVisibleChange={(open) => {
+                                    if (!open) closeMoreSubmenu()
+                                    else if (!shareView) void fetchMoreSubmenu(panel)
                                   }}
                                 >
                                   <MenuItem
@@ -10098,10 +10100,8 @@ export function ChatView({
                                     aria-expanded={moreSubmenu?.panelId === panel.id}
                                     onClick={(event) => {
                                       if (shareView) return
-                                      event.stopPropagation()
-                                      // 悬停已经把它展开了：点击只保持展开，不再切换关闭（移开指针自己会收）。
-                                      if (moreSubmenu?.panelId === panel.id) return
-                                      openMoreSubmenu(panel, event.currentTarget)
+                                      if (isMobile) void fetchMoreSubmenu(panel)
+                                      else enterMoreSubmenu(event)
                                     }}
                                   >
                                     <span className="mica-picker-label">{panel.label}</span>
@@ -10111,7 +10111,7 @@ export function ChatView({
                                       aria-hidden="true"
                                     />
                                   </MenuItem>
-                                </div>
+                                </MenuSubmenu>
                               ) : (
                                 <MenuItem
                                   key={`panel-${panel.id}`}
@@ -10139,75 +10139,6 @@ export function ChatView({
                             )}
                         </MenuList>
                       ) : null}
-                      {!isMobile && moreOpen && moreSubmenu
-                        ? createPortal(
-                            <div
-                              ref={moreSubmenuRef}
-                              onPointerEnter={(event) => {
-                                if (event.pointerType === 'touch') return
-                                clearTimeout(moreSubmenuOpenTimer.current)
-                                clearTimeout(moreSubmenuCloseTimer.current)
-                              }}
-                              onPointerLeave={(event) => {
-                                if (event.pointerType === 'touch') return
-                                scheduleCloseMoreSubmenu()
-                              }}
-                            >
-                              <FloatingMenu
-                                x={moreSubmenu.x}
-                                y={moreSubmenu.y}
-                                minWidth={248}
-                                ignoreSelector=".chat-composer-more, .chat-composer-submenu"
-                                onClose={closeMoreSubmenu}
-                              >
-                                <MenuList
-                                  className="chat-composer-submenu"
-                                  aria-label={moreSubmenu.kind === 'role' ? '切换角色' : '二级菜单'}
-                                  onClose={closeMoreSubmenu}
-                                >
-                                  {moreSubmenu.loading ? (
-                                    <span className="plugin-menu-loading">正在读取…</span>
-                                  ) : moreSubmenu.items.length === 0 ? (
-                                    <span className="plugin-menu-loading">
-                                      {moreSubmenu.note || '暂时没有可选项'}
-                                    </span>
-                                  ) : (
-                                    moreSubmenu.items.map((item, index) => (
-                                      <MenuItem
-                                        key={`${item.action}:${item.key || ''}:${index}`}
-                                        className="mica-picker-row"
-                                        disabled={item.disabled === true}
-                                        danger={item.tone === 'danger'}
-                                        icon={item.selected ? <IconCheck size={14} /> : undefined}
-                                        onClick={() => {
-                                          if (moreSubmenu.kind === 'role') {
-                                            if (shareView || item.disabled === true) return
-                                            closeMoreSubmenu()
-                                            closeMore()
-                                            chooseRole(item.key)
-                                            return
-                                          }
-                                          const panel = pluginPanels.find(
-                                            (entry) => entry.id === moreSubmenu.panelId
-                                          )
-                                          if (panel) void runMoreSubmenuItem(panel, item)
-                                        }}
-                                      >
-                                        <span className="mica-picker-label chat-composer-submenu-label">
-                                          {item.label}
-                                        </span>
-                                        {item.hint && (
-                                          <span className="chat-composer-submenu-hint">{item.hint}</span>
-                                        )}
-                                      </MenuItem>
-                                    ))
-                                  )}
-                                </MenuList>
-                              </FloatingMenu>
-                            </div>,
-                            document.body
-                          )
-                        : null}
                     </div>
                     {!isMobile && (activeRole !== 'default' || picker?.kind === 'role') && (
                       <ComposerRolePicker

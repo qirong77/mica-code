@@ -290,6 +290,28 @@ describe('app.css 颜色 token 主题契约', () => {
     }
   })
 
+  it('搜索提示区别于已填值，在画布、浮层输入底与侧栏搜索底上仍可读', () => {
+    const arco = readFileSync(resolve(RENDERER_DIR, '../../../../../packages/mica-config-ui/web/arco-settings.css'), 'utf8')
+    const fallback = Number(arco.match(/var\(--mica-hint-ink, (\d+)%\)/)?.[1])
+    const rules = [...arco.matchAll(/([^{}]+)\{\s*--mica-hint-ink: (\d+)%;/g)]
+    const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+    const blend = (front, weight, back) =>
+      '#' + rgb(back).map((base, i) => Math.round(front[i] * weight + base * (1 - weight)).toString(16).padStart(2, '0')).join('')
+    expect(arco).toMatch(/::placeholder\s*\{[^}]*--color-text-3: var\(--mica-arco-placeholder\)/)
+    for (const { id, canvas } of THEMES) {
+      const block = themeBlocks.get(id)
+      const ink = hexToken('fg-strong', block)
+      const percent = Number(rules.find(([, selector]) => selector.includes(`data-theme='${id}'`))?.[2] ?? fallback)
+      const hint = blend(rgb(ink), percent / 100, canvas)
+      const [, r, g, b, alpha] = block.match(/--color-overlay: rgb\((\d+) (\d+) (\d+) \/ (\d+)%\)/).map(Number)
+      const search = blend([r, g, b], alpha / 100, hexToken('panel', block))
+      for (const bg of [canvas, hexToken('panel-hi', block), search]) {
+        expect(contrastRatio(hint, bg), `${id} ${hint} / ${bg}`).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatio(hint, bg)).toBeLessThan(contrastRatio(ink, bg))
+      }
+    }
+  })
+
   it('固定黑遮罩 / 彩色实心底上的白 alpha 用 #fff 表达（两种主题都保持白）', () => {
     // 图片查看器压在固定黑遮罩上
     expect(ruleBody('.chat-image-preview img')).toContain(

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { appIcons } from '../icons.js';
-import { providerProtocolLabel } from '../labels.js';
+import { providerProtocolLabel, SETTINGS_LABELS } from '../labels.js';
+import { clickCameFromTextSelection } from '../textSelection.js';
 import {
   PROVIDER_PROTOCOL_VALUES,
   isHeaderName,
@@ -9,9 +10,11 @@ import {
 } from '../configDraft.js';
 import { pairsToRecord, recordKey, recordPairs, rowIssue, type KeyValue } from '../keyValueDraft.js';
 import { KeyValueRows } from './KeyValueRows.js';
+import { useBodyAnimation } from './useBodyAnimation.js';
+import { SecretInput } from './SecretInput.js';
 import type { ConfigWebProviderTest, ConfigWebProviderTestInput } from '../../src/shared/types.js';
-import { SettingRow, Switch } from './Ui.js';
-import { Button, Input, Select, Tag } from './ArcoSettings.js';
+import { Button as ActionButton, SettingRow, Switch } from './Ui.js';
+import { ArcoAction, Button, Input, Select, Tag } from './ArcoSettings.js';
 
 type ProviderEditorProps = {
   raw: unknown;
@@ -53,12 +56,10 @@ export function ProviderEditor({
   const fields = readProviderDraft(raw);
   const [modelInput, setModelInput] = useState('');
   const [testing, setTesting] = useState(false);
-  const [keyRevealed, setKeyRevealed] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const [testResult, setTestResult] = useState<ConfigWebProviderTest | null>(null);
   const TrashIcon = appIcons.trash;
   const ChevronIcon = appIcons.chevronRight;
-  const EyeIcon = keyRevealed ? appIcons.hide : appIcons.show;
-  const open = expanded || hasError;
 
   /**
    * 请求头按「一行一对」编辑，但落盘的永远是逐行结果折成的对象。
@@ -77,6 +78,11 @@ export function ProviderEditor({
   }
   // 错误从当前这几行直接算出来：不用额外的 state，也就不会出现「提示还在、行已经改好了」。
   const headerIssue = rowIssue(headerRows, isHeaderName);
+  const headerError = headerIssue?.message ?? errorFor('headers');
+  const needsFix = hasError || Boolean(headerError);
+  const open = expanded || needsFix;
+  const body = useBodyAnimation(open);
+  const showAdvanced = advanced || Boolean(headerError);
 
   function patch(next: Partial<ProviderDraft>) {
     // 改了配置，上一次的试连结论就过期了。
@@ -137,213 +143,204 @@ export function ProviderEditor({
   }
 
   return (
-    <article className={`entry-row${open ? ' is-open' : ''}`}>
+    <article className={`entry-row provider-row${open ? ' is-open' : ''}`}>
       <header className="entry-row-head">
-        <button
-          type="button"
-          className="entry-row-toggle"
+        <ArcoAction
+          className="entry-row-toggle mica-arco-row"
           aria-expanded={open}
-          title={open ? '收起' : '展开编辑'}
-          onClick={() => {
-            setKeyRevealed(false);
-            onToggleExpanded();
+          aria-disabled={needsFix}
+          title={needsFix ? '修正错误后可收起' : fields.apiBase}
+          onClick={(event) => {
+            if (!needsFix && !clickCameFromTextSelection(event)) onToggleExpanded();
           }}
         >
           <ChevronIcon size={13} className="entry-row-chevron" aria-hidden="true" />
           <span className="entry-row-name" title={fields.id}>
             {fields.id.trim() || '新的服务商'}
           </span>
-          <span className="entry-row-protocol">{providerProtocolLabel(fields.protocol)}</span>
-          {fields.disabled ? <span className="entry-row-protocol">已隐藏入口</span> : null}
-          <span className="entry-row-meta" title={fields.apiBase}>
-            {summaryText(fields)}
+          <span className="provider-protocol" title={providerProtocolLabel(fields.protocol)}>
+            {providerProtocolLabel(fields.protocol)}
           </span>
-        </button>
-        {hasError ? <span className="entry-row-flag">待修正</span> : null}
-        <Button
-          icon={<TrashIcon size={14} />}
-          type="text"
-          title={removable ? '删除这个服务商' : '至少保留一个服务商'}
-          aria-label="删除服务商"
-          disabled={!removable || disabled}
-          onClick={onRemove}
-        />
+          <span className="provider-model-count">
+            {fields.disabled ? '已隐藏 · ' : ''}{fields.models.length} 个模型
+          </span>
+        </ArcoAction>
+        {needsFix ? <span className="entry-row-flag">待修正</span> : null}
       </header>
 
-      {open ? (
-        <div className="entry-row-body">
-          <SettingRow label="名称" required hint="会话里按这个名字引用" error={errorFor('id')}>
-            <Input
-              error={Boolean(errorFor('id'))}
-              value={fields.id}
-              disabled={disabled}
-              spellCheck={false}
-              placeholder="例如 deepseek"
-              aria-label={`服务商 ${index + 1} 名称`}
-              aria-invalid={Boolean(errorFor('id'))}
-              onChange={(id) => patch({ id })}
-            />
-          </SettingRow>
-
-          <SettingRow label="隐藏入口" hint="开启后不会出现在模型选择中，也不会发送请求。" error={errorFor('disabled')}>
-            <Switch
-              checked={fields.disabled}
-              label={`服务商 ${fields.id || index + 1} 隐藏入口`}
-              disabled={disabled}
-              onChange={(next) => patch({ disabled: next })}
-            />
-          </SettingRow>
-
-          <SettingRow label="API Base" required error={errorFor('api_base')}>
-            <Input
-              error={Boolean(errorFor('api_base'))}
-              value={fields.apiBase}
-              disabled={disabled}
-              spellCheck={false}
-              placeholder="https://api.example.com"
-              aria-label={`服务商 ${index + 1} API Base`}
-              aria-invalid={Boolean(errorFor('api_base'))}
-              onChange={(apiBase) => patch({ apiBase })}
-            />
-          </SettingRow>
-
-          <SettingRow label="API Key" hint="留空表示不需要鉴权" error={errorFor('api_key')}>
-            <Input.Password
-              value={fields.apiKey}
-              disabled={disabled}
-              placeholder="sk-…"
-              aria-label={`服务商 ${index + 1} API Key`}
-              error={Boolean(errorFor('api_key'))}
-              autoComplete="off"
-              spellCheck={false}
-              visibility={keyRevealed}
-              visibilityToggle={false}
-              suffix={
-                <Button
-                  className="settings-secret-toggle"
-                  type="text"
-                  title={keyRevealed ? '隐藏明文' : '显示明文'}
-                  aria-label={keyRevealed ? '隐藏明文' : '显示明文'}
-                  aria-pressed={keyRevealed}
+      {body.mounted ? (
+        <div className={`settings-fold${body.expanded ? ' is-open' : ''}`} inert={!open}>
+          <div className="provider-clip">
+            <div className="entry-row-body">
+              <SettingRow label="名称" required hint="会话里按这个名字引用" error={errorFor('id')}>
+                <Input
+                  error={Boolean(errorFor('id'))}
+                  value={fields.id}
                   disabled={disabled}
-                  icon={<EyeIcon size={14} />}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => setKeyRevealed((current) => !current)}
+                  spellCheck={false}
+                  placeholder="例如 deepseek"
+                  aria-label={`服务商 ${index + 1} 名称`}
+                  aria-invalid={Boolean(errorFor('id'))}
+                  onChange={(id) => patch({ id })}
                 />
-              }
-              onChange={(apiKey) => patch({ apiKey })}
-            />
-          </SettingRow>
+              </SettingRow>
 
-          <SettingRow label="协议" error={errorFor('protocol')}>
-            <Select
-              value={fields.protocol}
-              options={PROVIDER_PROTOCOL_VALUES.map((value) => ({ value, label: providerProtocolLabel(value) }))}
-              disabled={disabled}
-              aria-label={`服务商 ${index + 1} 协议`}
-              error={Boolean(errorFor('protocol'))}
-              renderFormat={() => providerProtocolLabel(fields.protocol)}
-              onChange={(protocol) => patch({ protocol })}
-            />
-          </SettingRow>
+              <SettingRow label="隐藏入口" hint="开启后不会出现在模型选择中，也不会发送请求。" error={errorFor('disabled')}>
+                <Switch
+                  checked={fields.disabled}
+                  label={`服务商 ${fields.id || index + 1} 隐藏入口`}
+                  disabled={disabled}
+                  onChange={(next) => patch({ disabled: next })}
+                />
+              </SettingRow>
 
-          <SettingRow
-            label="请求头"
-            hint="多数服务商留空即可。网关把路由信息放在头里时才需要，例如 OpenCode Go 的 x-opencode-session。"
-            error={headerIssue?.message ?? errorFor('headers')}
-          >
-            <KeyValueRows
-              entries={headerRows}
-              namePlaceholder="名称，如 x-opencode-session"
-              valuePlaceholder="值"
-              addLabel="添加请求头"
-              disabled={disabled}
-              errorFor={(row) => (headerIssue?.index === row ? headerIssue.message : undefined)}
-              onChange={applyHeaderRows}
-            />
-          </SettingRow>
+              <SettingRow label="API Base" required error={errorFor('api_base')}>
+                <Input
+                  error={Boolean(errorFor('api_base'))}
+                  value={fields.apiBase}
+                  disabled={disabled}
+                  spellCheck={false}
+                  placeholder="https://api.example.com"
+                  aria-label={`服务商 ${index + 1} API Base`}
+                  aria-invalid={Boolean(errorFor('api_base'))}
+                  onChange={(apiBase) => patch({ apiBase })}
+                />
+              </SettingRow>
 
-          <SettingRow
-            label={
-              <>
-                模型
-                {fields.models.length > 0 ? <span className="config-field-count">{fields.models.length}</span> : null}
-              </>
-            }
-            error={errorFor('models')}
-          >
-            {fields.models.length === 0 ? (
-              <p className="config-field-hint">填上这个服务商提供的模型名，至少一个才能发消息。</p>
-            ) : (
-              <div className="config-chip-list">
-                {fields.models.map((model) => (
-                  <Tag
-                    key={model}
-                    title={model}
-                    bordered
-                    closable={!disabled}
-                    visible
-                    __closeIconProps={{ 'aria-label': `移除模型 ${model}`, title: `移除 ${model}` }}
-                    onClose={() => removeModel(model)}
-                  >
-                    {model}
-                  </Tag>
-                ))}
+              <SettingRow label="API Key" hint="留空表示不需要鉴权" error={errorFor('api_key')}>
+                <SecretInput
+                  key={`${fields.id}:${open}`}
+                  value={fields.apiKey}
+                  disabled={disabled}
+                  placeholder="sk-…"
+                  ariaLabel={`服务商 ${index + 1} API Key`}
+                  invalid={Boolean(errorFor('api_key'))}
+                  onChange={(apiKey) => patch({ apiKey })}
+                />
+              </SettingRow>
+
+              <SettingRow label="协议" error={errorFor('protocol')}>
+                <Select
+                  value={fields.protocol}
+                  options={PROVIDER_PROTOCOL_VALUES.map((value) => ({ value, label: providerProtocolLabel(value) }))}
+                  disabled={disabled}
+                  aria-label={`服务商 ${index + 1} 协议`}
+                  error={Boolean(errorFor('protocol'))}
+                  renderFormat={() => providerProtocolLabel(fields.protocol)}
+                  onChange={(protocol) => patch({ protocol })}
+                />
+              </SettingRow>
+
+              <SettingRow
+                label={
+                  <>
+                    模型
+                    {fields.models.length > 0 ? <span className="config-field-count">{fields.models.length}</span> : null}
+                  </>
+                }
+                hint={fields.models.length === 0 ? SETTINGS_LABELS.modelHint : undefined}
+                error={errorFor('models')}
+              >
+                {fields.models.length > 0 && (
+                  <div className="config-chip-list">
+                    {fields.models.map((model) => (
+                      <Tag
+                        key={model}
+                        title={model}
+                        bordered
+                        closable={!disabled}
+                        visible
+                        __closeIconProps={{ 'aria-label': `移除模型 ${model}`, title: `移除 ${model}` }}
+                        onClose={() => removeModel(model)}
+                      >
+                        {model}
+                      </Tag>
+                    ))}
+                  </div>
+                )}
+                <form
+                  className="config-chip-add"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    addModel();
+                  }}
+                >
+                  <Input
+                    value={modelInput}
+                    disabled={disabled}
+                    spellCheck={false}
+                    placeholder={SETTINGS_LABELS.modelPlaceholder}
+                    aria-label={`服务商 ${index + 1} 新增模型`}
+                    onChange={setModelInput}
+                  />
+                  <Button disabled={disabled || !modelInput.trim()} onClick={addModel}>
+                    添加
+                  </Button>
+                </form>
+              </SettingRow>
+
+              {onTest ? (
+                <SettingRow
+                  label="连接"
+                  hint={
+                    testModel
+                      ? `用上面的地址与 Key 发一次最小请求（模型 ${testModel}），不写进会话。`
+                      : <span>先在上面添加一个模型，才能发请求验证地址与 Key。</span>
+                  }
+                >
+                  <div className="provider-test">
+                    <Button disabled={disabled || fields.disabled || testing || !testModel} onClick={() => void runTest()}>
+                      {testing ? '测试中…' : '测试连接'}
+                    </Button>
+                    {testResult ? (
+                      <span className={`provider-test-result${testResult.ok ? ' is-ok' : ' is-error'}`}>
+                        {describeTestResult(testResult)}
+                      </span>
+                    ) : null}
+                  </div>
+                </SettingRow>
+              ) : null}
+              <div className="provider-actions">
+                <ArcoAction
+                  className="provider-advanced"
+                  aria-expanded={showAdvanced}
+                  aria-disabled={Boolean(headerError)}
+                  onClick={() => !headerError && setAdvanced(!advanced)}
+                >
+                  <ChevronIcon size={13} aria-hidden="true" />
+                  <span>高级设置 · 请求头{headerRows.length ? ` (${headerRows.length})` : ''}</span>
+                </ArcoAction>
+                <ActionButton
+                  variant="danger-ghost"
+                  size="compact"
+                  icon={<TrashIcon size={13} />}
+                  title={removable ? '删除这个服务商' : '至少保留一个服务商'}
+                  ariaLabel="删除服务商"
+                  disabled={!removable || disabled}
+                  onClick={onRemove}
+                >
+                  删除服务商
+                </ActionButton>
               </div>
-            )}
-            <form
-              className="config-chip-add"
-              onSubmit={(event) => {
-                event.preventDefault();
-                addModel();
-              }}
-            >
-              <Input
-                value={modelInput}
-                disabled={disabled}
-                spellCheck={false}
-                placeholder="输入模型名后回车添加"
-                aria-label={`服务商 ${index + 1} 新增模型`}
-                onChange={setModelInput}
-              />
-              <Button disabled={disabled || !modelInput.trim()} onClick={addModel}>
-                添加
-              </Button>
-            </form>
-          </SettingRow>
-
-          {onTest ? (
-            <SettingRow
-              label="连接"
-              hint={
-                testModel
-                  ? `用上面的地址与 Key 发一次最小请求（模型 ${testModel}），不写进会话。`
-                  : '先在上面添加一个模型，才能发请求验证地址与 Key。'
-              }
-            >
-              <div className="provider-test">
-                <Button disabled={disabled || fields.disabled || testing || !testModel} onClick={() => void runTest()}>
-                  {testing ? '测试中…' : '测试连接'}
-                </Button>
-                {testResult ? (
-                  <span className={`provider-test-result${testResult.ok ? ' is-ok' : ' is-error'}`}>
-                    {describeTestResult(testResult)}
-                  </span>
-                ) : null}
+              <div hidden={!showAdvanced} className="provider-headers">
+                <SettingRow label="请求头" hint="仅在网关要求额外请求头时填写。" error={headerError}>
+                  <KeyValueRows
+                    entries={headerRows}
+                    namePlaceholder="名称，如 x-opencode-session"
+                    valuePlaceholder="值"
+                    addLabel="添加请求头"
+                    disabled={disabled}
+                    errorFor={(row) => (headerIssue?.index === row ? headerIssue.message : undefined)}
+                    onChange={applyHeaderRows}
+                  />
+                </SettingRow>
               </div>
-            </SettingRow>
-          ) : null}
+            </div>
+          </div>
         </div>
       ) : null}
     </article>
   );
-}
-
-/** 折叠状态下的一行摘要：地址与模型数量，够判断是哪套配置。 */
-function summaryText(fields: ProviderDraft): string {
-  const base = fields.apiBase.trim().replace(/^https?:\/\//, '');
-  const models = fields.models.length > 0 ? `${fields.models.length} 个模型` : '未列模型';
-  return base ? `${base} · ${models}` : models;
 }
 
 /** 试连结果压成一行：成功给耗时与模型，失败给执行器说的那句话。 */

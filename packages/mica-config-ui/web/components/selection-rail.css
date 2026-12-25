@@ -1,0 +1,16 @@
+.mica-selection-rail {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 2px;
+  pointer-events: none;
+  background: currentColor;
+  transform-origin: left center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mica-selection-rail {
+    transition: transform var(--motion-base, 140ms) var(--ease-soft, cubic-bezier(0.22, 1, 0.36, 1));
+  }
+}

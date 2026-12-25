@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { SessionTimeRange } from './SessionTimeRange'
 import { chooseMachineOption, NEW_MACHINE_OPTION } from './SessionFilterPopover'
 import { configTargetForSession } from './config-target'
 import {
   SESSION_FILTER_MODES,
   sessionActivityGroups,
+  sessionFocusView,
   cwdLabel,
   filterByCwd,
   filterDrafts,
@@ -40,13 +44,44 @@ describe('侧栏会话筛选', () => {
     picker.indexOf('return (\n    <>')
   )
 
-  it('时间标签常驻搜索框下方，不依赖搜索或浮层开合', () => {
-    expect(source).toMatch(
-      /<SessionFilterPopover\b[\s\S]*?\/>\s*<\/div>\s*<div[^>]*aria-label="时间范围"[\s\S]*?\{searching &&/
-    )
-    expect(source).toContain('aria-pressed={filterMode === mode.id}')
-    expect(source).toContain("onClick={() => chooseFilter(filterMode === mode.id ? 'all' : mode.id)}")
-    expect(picker).not.toContain('session-filter-time-tag')
+  it('4h 与 12h 始终一键可达，长时间窗在更多菜单上回显，只有一个选中项', () => {
+    for (const value of ['all', '4h', '12h', '24h', '3d', '7d', '30d']) {
+      const html = renderToStaticMarkup(createElement(SessionTimeRange, { value, onChange: () => {} }))
+      expect(html).toContain('aria-label="时间范围"')
+      expect(html).toContain('>4h</button>')
+      expect(html).toContain('>12h</button>')
+      expect(html.match(/aria-pressed="true"/g)).toHaveLength(1)
+      expect(html.match(/<button[^>]*aria-pressed="true"[^>]*>([^<]+)/)?.[1]).toBe(value === 'all' ? '全部' : value)
+      expect(html).toContain('mica-selection-rail')
+    }
+  })
+
+  it('任务跨时间窗、项目内去重，历史与未读按窗口变化，已完成项回到历史', () => {
+    const state = (row) => row.state
+    const rows = [
+      session('waiting', 8, { cwd: '/a', state: 'awaiting' }),
+      session('live', 1, { cwd: '/a', state: 'running' }),
+      session('past', 7, { cwd: '/a', state: 'unread' }),
+      session('new', 2, { cwd: '/a' }),
+      session('elsewhere', 3, { cwd: '/b', state: 'awaiting' })
+    ]
+    const drafts = [{ id: 'editing', cwd: '/a' }, { id: 'pending', state: 'running', cwd: '/a' }]
+    const focus = (mode) => sessionFocusView({
+      sessions: rows, drafts, cwd: '/a', mode, now: NOW, sessionState: state, draftState: state
+    })
+    const short = focus('4h')
+    const long = focus('12h')
+    expect(short.tasks).toEqual([rows[0], rows[1]])
+    expect(short.groups.awaiting.sessions).toEqual([rows[0]])
+    expect(long.tasks).toEqual(short.tasks)
+    expect(short.history).toEqual([rows[3]])
+    expect(short.groups.unread.sessions).toEqual([])
+    expect(long.groups.unread.sessions).toEqual([rows[2]])
+    expect(long.history).toEqual([rows[2], rows[3]])
+    expect(short.taskDrafts).toEqual([drafts[1]])
+    expect(short.historyDrafts).toEqual([drafts[0]])
+    rows[1].state = null
+    expect(focus('4h').history).toEqual([rows[1], rows[3]])
   })
 
   it('搜索沿用时间档与机器筛选，并在计数提示里说明时间窗口', () => {
@@ -55,19 +90,10 @@ describe('侧栏会话筛选', () => {
     expect(source).toContain('仅搜索最近 ${sessionFilterMode(filterMode).label}内更新过的会话')
   })
 
-  it('搜索范围是一整条等分分段轨，与上方时间档同一条左右边缘', () => {
-    const scope = css.match(/\.session-search-scope\s*\{([^}]*)\}/)?.[1]
-    expect(scope).toMatch(/display:\s*flex/)
-    expect(scope).toMatch(/gap:\s*6px/)
-    const track = css.match(/\.session-search-scope-track\s*\{([^}]*)\}/)?.[1]
-    expect(track).toMatch(/flex:\s*1/)
-    expect(track).toMatch(/height:\s*30px/)
-    const option = css.match(/\.session-search-scope-option\s*\{([^}]*)\}/)?.[1]
-    expect(option).toMatch(/flex:\s*1/)
-    expect(option).toMatch(/height:\s*30px/)
-    expect(option).toMatch(/background:\s*var\(--color-overlay\)/)
-    expect(option).toMatch(/font-size:\s*13px/)
-    expect(css).toContain(".session-search-scope-option[aria-pressed='true']")
+  it('搜索范围与时间栏共用移动指示器，横排只改变选中态', () => {
+    expect(source).toContain('<SelectionRail value={scopeId}')
+    expect(source).toContain('<SessionTimeRange value={filterMode}')
+    expect(css).toMatch(/\.session-time-range > button,\s*\.session-search-scope-option\s*\{[^}]*flex:\s*1 1 0/)
   })
 
   it('漏斗弹层保留机器和项目筛选', () => {
@@ -113,21 +139,6 @@ describe('侧栏会话筛选', () => {
   it('字段不把 Arco Select 包进 label，避免点击被转发、下拉刚展开就收起', () => {
     expect(panel).not.toMatch(/<label/)
     expect(panel).toMatch(/className="session-filter-field"/)
-  })
-
-  it('时间标签按可用宽度等分，面板变窄时横向滚动而不是换行或挤掉文案，触屏上增大点按高度', () => {
-    const tags = css.match(/\.session-filter-time-tags\s*\{([^}]*)\}/)?.[1]
-    expect(tags).toMatch(/display:\s*grid/)
-    expect(tags).toMatch(/grid-auto-flow:\s*column/)
-    // 每档保底 58px：「24 小时」放得下；放不下就横向滚，不换行也不把五档一起压扁。
-    expect(tags).toMatch(/grid-auto-columns:\s*minmax\(58px,\s*1fr\)/)
-    expect(tags).toMatch(/overflow-x:\s*auto/)
-    const tag = css.match(/\.session-filter-time-tag\s*\{([^}]*)\}/)?.[1]
-    expect(tag).toMatch(/display:\s*inline-flex/)
-    expect(tag).toMatch(/min-width:\s*0/)
-    expect(tag).toMatch(/white-space:\s*nowrap/)
-    expect(tag).toMatch(/min-height:\s*30px/)
-    expect(css).toMatch(/@media \(pointer: coarse\)\s*\{\s*\.session-filter-time-tag\s*\{[^}]*min-height:\s*36px/)
   })
 
   it('使用与运行电脑弹窗一致的不透明卡片表面', () => {
@@ -190,11 +201,11 @@ describe('侧栏会话筛选', () => {
     })
   })
 
-  it('有筛选生效时漏斗高亮并带摘要，面板里能一键重置', () => {
+  it('漏斗只提示机器和项目，面板保留所有条件摘要与一键重置', () => {
     expect(source).toContain(
       "const filterActive = filterMode !== 'all' || machineFilter !== 'all' || !!cwdFilter"
     )
-    expect(picker).toContain('data-filter-active={filterActive}')
+    expect(picker).toContain("data-filter-active={machineId !== 'all' || !!cwdFilter}")
     expect(panel).toContain('session-filter-reset')
     expect(panel).toContain('disabled={!filterActive}')
     expect(panel).toContain('onClick={onReset}')

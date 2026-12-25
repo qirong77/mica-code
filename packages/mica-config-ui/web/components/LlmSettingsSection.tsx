@@ -145,7 +145,7 @@ export function LlmSettingsSection({
           hint={
             llm.configured
               ? '请求失败时会自动降级到这里；在「配置」页修改默认模型后，插件跟着走。'
-              : '配置页里还没有可用的默认模型，请先在「配置」页添加服务商与模型。'
+              : <span>配置页里还没有可用的默认模型，请先在「配置」页添加服务商与模型。</span>
           }
         >
           <span className="plugin-llm-summary">{llm.summary}</span>

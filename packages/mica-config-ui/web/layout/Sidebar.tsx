@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import type { ConfigWebSection } from '../../src/shared/types.js';
 import { SettingsSearch } from './SettingsSearch.js';
 import type { SettingResult } from '../settingsSearch.js';
@@ -145,8 +146,24 @@ function SidebarItem({
 }) {
   const Icon = appIcons[section];
   const active = currentSection === section;
+  const ref = useRef<HTMLButtonElement>(null);
+  // 窄屏下入口横向滚动。深链、搜索跳转和窗口变窄时，只把当前项移入视野，不抢焦点。
+  useLayoutEffect(() => {
+    const item = ref.current;
+    const menu = item?.closest<HTMLElement>('.nav-menu');
+    if (!active || !item || !menu) return;
+    const reveal = () => {
+      if (menu.scrollWidth > menu.clientWidth) item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    reveal();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(menu);
+    return () => observer.disconnect();
+  }, [active]);
   return (
     <button
+      ref={ref}
       className={`nav-item ${active ? 'nav-item-active' : ''}`}
       type="button"
       aria-current={active ? 'page' : undefined}

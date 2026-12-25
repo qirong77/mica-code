@@ -94,7 +94,9 @@ export function revealSetting(root: HTMLElement, { anchor, tab }: SettingResult)
     if (!target) return false;
     stopWaiting();
     window.clearTimeout(timer);
-    const control = target.querySelector<HTMLElement>(
+    // 字段名旁的说明按钮也是可聚焦元素，但从搜索跳转时应该直接进入编辑区。
+    const controls = target.querySelector<HTMLElement>(':scope > .setting-row-control') ?? target;
+    const control = controls.querySelector<HTMLElement>(
       'input:checked, [role="radio"][aria-checked="true"], [tabindex="0"], button:enabled:not([tabindex="-1"]), input:enabled:not([type="radio"], [tabindex="-1"])',
     );
     (control ?? target).focus({ preventScroll: true });

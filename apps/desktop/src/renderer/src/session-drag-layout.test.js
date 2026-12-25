@@ -48,6 +48,71 @@ it('keeps selection, expansion and fixed child drag restrictions on the rendered
   expect(tree).toContain('session-group-actions')
 })
 
+it('aligns document, draft and nested session names in one icon column, selecting only visible content', () => {
+  const props = {
+    sessions: [
+      { id: 'parent', title: 'Parent' },
+      { id: 'child', parentSessionId: 'parent', title: 'Child' }
+    ],
+    documents: [{ id: 'note.md', name: 'Note', path: '/notes/note.md', updatedAt: Date.now() }],
+    pins: {},
+    projects: { groups: [], assignments: {} },
+    sortOrder: {},
+    draftTabs: [{ id: 'draft', text: 'Draft' }],
+    openBySession: { parent: 'tab' },
+    activeSessionId: 'parent',
+    unread: {}
+  }
+  const render = (activeDocumentId) =>
+    renderToStaticMarkup(createElement(SessionTree, { ...props, activeDocumentId }))
+  const tree = render('note.md')
+  const rows = tree.match(/<div role="treeitem"[^>]*>[\s\S]*?<\/div>/g) || []
+  expect(rows).toHaveLength(4)
+  for (const row of rows) expect(row.match(/session-row-icon/g)).toHaveLength(1)
+  expect(tree.match(/aria-selected="true"/g)).toHaveLength(1)
+  expect(rows.find((row) => row.includes('aria-selected="true"'))).toContain('>Note<')
+  const parent = rows.find((row) => row.includes('data-reveal-key="s:parent"'))
+  expect(parent).toMatch(/>Parent<[\s\S]*<button[^>]*aria-expanded="true"/)
+  expect(render(null)).toMatch(/aria-selected="true"[^>]*data-reveal-key="s:parent"/)
+})
+
+it('shows waiting and running rows first in All, without duplicates or losing the children left behind', () => {
+  const props = {
+    sessions: [
+      { id: 'pin', title: 'Pinned task', remoteRunning: true },
+      { id: 'grouped', title: 'Grouped task', awaiting: true },
+      { id: 'parent', title: 'Running parent', remoteRunning: true },
+      { id: 'child', title: 'Finished child', parentSessionId: 'parent' },
+      { id: 'idle', title: 'Finished session' }
+    ],
+    pins: { pin: 1 },
+    projects: { groups: [{ id: 'g', name: 'Team' }], assignments: { grouped: 'g' } },
+    sortOrder: {},
+    draftTabs: [{ id: 'draft', text: 'Running draft' }],
+    openBySession: { parent: 'tab' },
+    activeSessionId: 'parent',
+    unread: { draft: { running: true } }
+  }
+  const tree = renderToStaticMarkup(createElement(SessionTree, props))
+  const tasks = tree.match(/<section class="session-focus-tasks"[\s\S]*?<\/section>/)?.[0]
+  expect(tasks).toContain('Grouped task')
+  expect(tasks.indexOf('Grouped task')).toBeLessThan(tasks.indexOf('Pinned task'))
+  expect(tasks).toContain('Running draft')
+  expect(tasks).toMatch(/aria-selected="true"[^>]*data-reveal-key="s:parent"/)
+  expect(tasks).not.toContain('Finished child')
+  expect(tree.indexOf('当前任务')).toBeLessThan(tree.indexOf('>Pinned<'))
+  for (const key of ['s:pin', 's:grouped', 's:parent', 's:child', 's:idle', 'd:draft']) {
+    expect(tree.split(`data-reveal-key="${key}"`)).toHaveLength(2)
+  }
+  const idle = renderToStaticMarkup(createElement(SessionTree, {
+    ...props,
+    sessions: props.sessions.map((row) => ({ ...row, remoteRunning: false, awaiting: false })),
+    unread: {}
+  }))
+  expect(idle).not.toContain('session-focus-tasks')
+  expect(idle).toMatch(/>Pinned<[\s\S]*Pinned task[\s\S]*>Projects<[\s\S]*Grouped task[\s\S]*>Recent</)
+})
+
 it('only floats actions on hover-capable desktops, with keyboard focus and no width animation', () => {
   const desktop = css.split('(hover: hover) and (pointer: fine)')[1]
   expect(desktop).toContain('.session-tree-scroll:not([data-mobile])')

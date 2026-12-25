@@ -1,5 +1,6 @@
 import type { KeyboardEvent } from 'react';
 import { ArcoAction } from './ArcoSettings.js';
+import { SelectionRail } from './SelectionRail.js';
 
 /** 只负责导航；会话详情按需挂载页面内容，原始 JSON 打开时保留上一次的键盘落点。 */
 export function SessionTabs<Key extends string>({
@@ -52,6 +53,7 @@ export function SessionTabs<Key extends string>({
           {counts?.[key] != null && <span className="session-tab-count">{counts[key]}</span>}
         </ArcoAction>
       ))}
+      <SelectionRail value={value} />
     </div>
   );
 }

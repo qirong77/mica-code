@@ -171,8 +171,7 @@ export function SessionFilterPopover({
           aria-expanded={open}
           onClick={() => setOpen(isMobile ? !open : true)}
           onFocus={isMobile ? undefined : openPanel}
-          data-filter-active={filterActive}
-          appearance="secondary"
+          data-filter-active={machineId !== 'all' || !!cwdFilter}
           className="shrink-0 session-filter-trigger"
           style={{ width: 28, height: 28 }}
         >

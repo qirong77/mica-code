@@ -3076,6 +3076,12 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   box-shadow: none;
 }
 
+.quick-pick-heading .arco-input,
+.quick-pick-machine-search .arco-input {
+  font-size: var(--mica-ui-search);
+  line-height: 22px;
+}
+
 .quick-pick-title {
   display: flex;
   min-width: 0;
@@ -3083,7 +3089,7 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   align-items: center;
   gap: 6px;
   color: var(--color-fg-strong);
-  font-size: 13px;
+  font-size: var(--mica-ui-compact);
   font-weight: 600;
 }
 
@@ -5065,19 +5071,13 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   height: 6px;
 }
 
-.chat-composer-more-menu .mica-menu-item.arco-btn {
-  height: auto;
+/* 二级面板挂在 body，不能分别继承输入条和浮层的字体。两级都使用共享菜单行。 */
+:is(.chat-composer-more-menu, .chat-composer-submenu) .mica-menu-item.arco-btn {
   flex: none;
-  font: inherit;
 }
 
-/* 「+」菜单里带二级菜单的入口（清单 desktop.panel.submenu）：条目来自插件视图，悬停/点击展开。 */
-.chat-composer-more-menu .chat-composer-submenu-anchor {
-  display: flex;
-}
-
-.chat-composer-more-menu .chat-composer-submenu-anchor .mica-picker-label {
-  flex: 1;
+.chat-composer-more-menu .mica-menu-item[aria-expanded='true'] {
+  background: var(--mica-arco-raised);
 }
 
 .chat-composer-submenu-caret {
@@ -5086,27 +5086,10 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   opacity: 0.55;
 }
 
-/* 二级菜单的壳由外层 FloatingMenu 画（边框 / 底色 / 圆角 / 投影），里面这层 MenuList
-   只排布条目：再套一次 `.mica-menu` 皮肤就会变成两层边框。 */
-.floating-menu .chat-composer-submenu.mica-menu {
-  min-width: 0;
-  max-width: 380px;
+.chat-composer-submenu.mica-menu {
+  min-width: 248px;
+  max-width: min(380px, calc(100vw - 16px));
   max-height: min(60vh, 380px);
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  overflow-y: auto;
-}
-
-.chat-composer-submenu .mica-menu-item.arco-btn {
-  height: auto;
-  flex: none;
-  font: inherit;
 }
 
 .chat-composer-submenu .chat-composer-submenu-label {
@@ -5273,8 +5256,8 @@ html[data-appearance='light'] .chat-markdown code:not(pre code) {
   min-width: 0;
   overflow: hidden;
   flex: 1;
-  color: var(--color-fg-faint);
-  font-size: 10.5px;
+  color: var(--color-fg-muted);
+  font-size: 11px;
   letter-spacing: 0.04em;
   text-overflow: ellipsis;
   white-space: nowrap;

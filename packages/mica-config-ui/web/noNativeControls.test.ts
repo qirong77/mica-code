@@ -60,6 +60,15 @@ function codeText(text: string): string {
 }
 
 describe('界面控件统一', () => {
+  it('业务页和插件从共享层获取 Arco 菜单、弹层与输入控件，不各自配置一套行为', () => {
+    const shared = join(ROOT, 'packages/mica-config-ui/web/components');
+    const bypass = /@arco-design\/web-react(?:['"]|\/es\/(?:Input|InputNumber|Select|Cascader|Trigger|Dropdown|Popover|Tooltip)\b)/;
+    const offenders = SCANNED.flatMap((dir) => sources(dir)).filter(
+      (file) => !file.startsWith(shared) && bypass.test(codeText(readFileSync(file, 'utf8'))),
+    );
+    expect(offenders).toEqual([]);
+  });
+
   it('业务表格通过 DataTable 使用 Arco，Markdown 只承载内容节点', () => {
     const offenders = SCANNED.flatMap((dir) => sources(dir)).filter((file) => {
       if (file === join(ROOT, 'packages/mica-config-ui/web/components/DataTable.tsx')) return false;

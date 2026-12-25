@@ -75,6 +75,8 @@ Plugins 贡献页列官方与用户插件；宿主内部 `builtin.*` 能力在 T
 
 ## 约定
 
+- [Web 组件规范](../../agent/ui.md#web-组件规范桌面设置页插件共用)：优先用共享 Arco 适配器。`SettingRow` 左名右值，纯文本 `hint` 是可聚焦的说明图标，交互节点与错误仍显示在控件下。`MenuSubmenu` 通过 Arco Dropdown 将触发行 `children` 和 `droplist` 连接；受控开合通过 `popupVisible`、`onVisibleChange`，省略 `droplist` 时只呈现触发行，供手机下钻使用。
+
 - 共享入口 `@mica-config-ui/web` 导出 `Modal`（`title` / `onClose` / `children`，可选 `wide` / `portal`），供宿主和插件复用 Arco 弹窗的焦点锁、嵌套 Esc 与关闭后的焦点恢复；窗口内确认也使用这一份组件。
 
 - `Segmented` 的 `variant` 支持默认 `segmented`、紧凑单选 `radio` 和图文选项卡 `cards`；`options[].label` 可传 ReactNode。三种布局复用同一个 Arco Radio.Group 的受控值、键盘与禁用行为，卡片只改共享样式，不在业务页面重画单选控件。未传 `variant` 时保留现有分段外观。
@@ -83,7 +85,7 @@ Plugins 贡献页列官方与用户插件；宿主内部 `builtin.*` 能力在 T
 
 - 业务表格统一走 `DataTable`（Arco Table `mini`），调用方提供 `columns`、`rows` 和 `renderCells`。`onSortChange` 只回传排序键；`pageSize` 启用分页，`pageSizeOptions` 提供每页条数选项。插件动态列用 `autoWidth`，行事件交给 `onRow`。`Alert` 接收可选 `action`、`compact`（浮窗无额外外边距）。
 - `ArcoTooltip` 直接导出 Arco 的文本提示控件，沿用共享主题；带操作的内容使用 `ArcoPopover`，不放进 Tooltip。
-- Web 基础控件统一基于 Arco Design React：共享 `Button` / `Switch` / `Checkbox` / `Tag` / `Alert` / `Empty` / `Segmented` 保留业务接口；`SelectMenu` / `DateField` / `Modal` / `DataTable` 分别适配 Arco 的下拉、日期、弹窗、表格，普通输入从共享入口导入 `Input` / `InputNumber` / `Select`（`onChange` 接收值而非 DOM event）。设置页、桌面内嵌界面和插件复用这一套；保留 `PageFrame` / `SettingsGroup` / `SettingRow` 与原有布局。完整 App 使用 `ArcoProvider`，普通工具栏动作用透传原生属性与 ref 的 `ArcoAction`（`appearance` / `tone` 控制 Arco 类型与状态，`iconOnly` 使用 Arco 的纯图标尺寸与零内边距，双轴居中；文字动作继承宿主字号和中性色；富内容悬浮卡片使用共享 `ArcoPopover`；动作菜单用 `MenuList` / `MenuItem` / `MenuSeparator`（统一表面与行尺寸，支持方向键、禁用项、选中与危险状态，`onClose` 处理 Esc / Tab），定位与展开由调用方负责）。`arco-settings.css` 按需载入样式，将现有主题映射到 `body.mica-arco-theme` 与 `.mica-config-ui`，不引全局 reset；原生开关几何与交互状态由 Arco 自己绘制，Portal 继承同一份主题。
+- Web 基础控件统一基于 Arco Design React：共享 `Button` / `Switch` / `Checkbox` / `Tag` / `Alert` / `Empty` / `Segmented` 保留业务接口；`SelectMenu` / `DateField` / `Modal` / `DataTable` 分别适配 Arco 的下拉、日期、弹窗、表格，普通输入从共享入口导入 `Input` / `InputNumber` / `Select`（`onChange` 接收值而非 DOM event）。设置页、桌面内嵌界面和插件复用这一套；保留 `PageFrame` / `SettingsGroup` / `SettingRow` 与原有布局。完整 App 使用 `ArcoProvider`，普通工具栏动作用透传原生属性与 ref 的 `ArcoAction`（`appearance` / `tone` 控制 Arco 类型与状态，`iconOnly` 使用 Arco 的纯图标尺寸与零内边距，双轴居中；文字动作继承宿主字号和中性色；富内容悬浮卡片使用共享 `ArcoPopover`；动作菜单用 `MenuList` / `MenuItem` / `MenuSeparator`（统一表面与行尺寸，支持方向键、禁用项、选中与危险状态，`onClose` 处理 Esc / Tab），级联定位与展开复用 `MenuSubmenu`）。`arco-settings.css` 按需载入样式，将现有主题映射到 `body.mica-arco-theme` 与 `.mica-config-ui`，不引全局 reset；原生开关几何与交互状态由 Arco 自己绘制，Portal 继承同一份主题。
 
 - **样式必须限定在 `.mica-config-ui` 容器内**：`web/styles.css` 把全部规则放进 `@scope (.mica-config-ui) { … }`，自定义属性也定义在容器上而不是 `:root`。桌面端把它当普通视图内嵌渲染，规则不能泄漏到应用其余部分，也不能被应用的同名变量覆盖（应用用 `--color-*`，这里用 `--bg/--panel/--text`）。新增样式沿用这个作用域，不要写裸标签选择器到作用域之外。
   - **页面级的根高度链归宿主**：`html/body/#root { height: 100% }` 这类规则**不要**写在这份共享样式里。宿主的样式表（`apps/desktop/.../app.css`）装在 `@layer base`，而这份是后加载的无层级样式，同优先级下必然把它顶掉——桌面端移动端的根容器高度（`--vvh`，软键盘避让全靠它）会因此静默失效，表现是手机上输入条留在键盘下面。整页托管这份页面的浏览器宿主自己写：`apps/config-web/web/src/host.css`。

@@ -295,7 +295,9 @@ export function Composer({ api, isMobile = false, QuickPickDialog, useHoverOpen 
               // 悬停预览展开时别把焦点从草稿里抢到搜索框：鼠标扫过按钮不该改变输入位置。
               autoFocus={!hover.byHover}
               value={query}
+              aria-label="搜索运行电脑"
               placeholder="搜索会话服务里的电脑"
+              spellCheck={false}
               onChange={setQuery}
               onKeyDown={(event) => {
                 if (event.key === 'Escape' && !busy) closePicker();

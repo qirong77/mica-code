@@ -1,6 +1,6 @@
-import { useRef, useState, type ComponentRef } from 'react';
+import { useId, useRef, useState, type ComponentRef } from 'react';
 import { appIcons } from '../icons.js';
-import { providerProtocolLabel } from '../labels.js';
+import { providerProtocolLabel, SETTINGS_LABELS } from '../labels.js';
 import {
   PROVIDER_PROTOCOL_VALUES,
   newProviderDraft,
@@ -27,6 +27,7 @@ type AddProviderDialogProps = {
  * 页面上原地展开编辑，这里只负责新增——草稿留在弹窗里，取消不会在列表里留下一行空壳。
  */
 export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDialogProps) {
+  const formId = useId();
   const [fields, setFields] = useState<ProviderDraft>(() => newProviderDraft(draft));
   const [modelInput, setModelInput] = useState('');
   const [attempted, setAttempted] = useState(false);
@@ -74,8 +75,15 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
   return (
     <Modal title="添加服务商" onClose={onCancel}>
       <div className="dialog-form add-provider-form">
-        <SettingRow label="名称" required hint="会话里按这个名字引用" error={attempted ? errors.id : undefined}>
+        <SettingRow
+          label="名称"
+          htmlFor={`${formId}-name`}
+          required
+          hint="会话里按这个名字引用"
+          error={attempted ? errors.id : undefined}
+        >
           <Input
+            id={`${formId}-name`}
             ref={nameInput}
             error={Boolean(attempted && errors.id)}
             value={fields.id}
@@ -87,8 +95,9 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
           />
         </SettingRow>
 
-        <SettingRow label="API Base" required error={attempted ? errors.apiBase : undefined}>
+        <SettingRow label="API Base" htmlFor={`${formId}-base`} required error={attempted ? errors.apiBase : undefined}>
           <Input
+            id={`${formId}-base`}
             ref={baseInput}
             error={Boolean(attempted && errors.apiBase)}
             value={fields.apiBase}
@@ -100,8 +109,9 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
           />
         </SettingRow>
 
-        <SettingRow label="API Key" hint="留空表示不需要鉴权">
+        <SettingRow label="API Key" htmlFor={`${formId}-key`} hint="留空表示不需要鉴权">
           <SecretInput
+            id={`${formId}-key`}
             value={fields.apiKey}
             placeholder="sk-…"
             ariaLabel="新服务商 API Key"
@@ -120,6 +130,8 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
         </SettingRow>
 
         <SettingRow
+          htmlFor={`${formId}-model`}
+          hint={fields.models.length === 0 ? SETTINGS_LABELS.modelHint : undefined}
           label={
             <>
               模型
@@ -127,9 +139,7 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
             </>
           }
         >
-          {fields.models.length === 0 ? (
-            <p className="config-field-hint">填上这个服务商提供的模型名，至少一个才能发消息。</p>
-          ) : (
+          {fields.models.length > 0 && (
             <div className="config-chip-list">
               {fields.models.map((model) => (
                 <Tag
@@ -154,9 +164,10 @@ export function AddProviderDialog({ draft, onCancel, onSubmit }: AddProviderDial
             }}
           >
             <Input
+              id={`${formId}-model`}
               value={modelInput}
               spellCheck={false}
-              placeholder="输入模型名后回车添加"
+              placeholder={SETTINGS_LABELS.modelPlaceholder}
               aria-label="新服务商新增模型"
               onChange={setModelInput}
             />

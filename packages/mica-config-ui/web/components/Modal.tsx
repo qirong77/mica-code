@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import ArcoModal from '@arco-design/web-react/es/Modal';
-import '../arco-settings.css';
+import { ArcoAction } from './ArcoSettings.js';
 import { appIcons } from '../icons.js';
 
 const modalStack: { host: HTMLDivElement | null }[] = [];
@@ -38,6 +38,8 @@ export function Modal({
       if (modalStack[modalStack.length - 1] !== entry) return;
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
+        // 说明浮层在 document 捕获 Escape，比这里的 window 捕获晚。让它先关闭，保留表单草稿。
+        if (entry.host?.querySelector?.('.setting-help[aria-expanded="true"]')) return;
         // 展开的下拉框先处理 Escape，避免连同编辑中的对话框一起关闭。
         if (event.target instanceof HTMLElement && event.target.closest('[role="combobox"][aria-expanded="true"]')) return;
         event.preventDefault();
@@ -76,7 +78,7 @@ export function Modal({
         title={title}
         footer={null}
         className={`modal-card modal-arco${wide ? ' modal-card-wide' : ''}`}
-        style={{ width: wide ? 880 : 680, maxWidth: 'calc(100% - 48px)' }}
+        style={{ width: wide ? 880 : 680, maxWidth: 'calc(100% - clamp(24px, 6vw, 48px))' }}
         wrapClassName="modal-arco-backdrop"
         escToExit={false}
         // Arco's react-focus-lock respects an already focused child (including
@@ -88,9 +90,9 @@ export function Modal({
         getChildrenPopupContainer={(node) => node.closest('.mica-config-ui') ?? node.parentElement ?? node}
         onCancel={onClose}
         closeIcon={
-          <button type="button" className="modal-close" aria-label="关闭">
+          <ArcoAction iconOnly className="modal-close" aria-label="关闭">
             <CloseIcon size={15} aria-hidden="true" />
-          </button>
+          </ArcoAction>
         }
         modalRender={(modal) => (
           <div className="modal-arco-content" data-mica-config-modal>

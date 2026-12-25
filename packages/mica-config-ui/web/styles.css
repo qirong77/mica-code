@@ -48,14 +48,13 @@
   --text-micro: 0.6875rem; /* 11px — micro overlines, tabular meta */
   --text-label: 0.75rem; /* 12px — section labels, badges */
   --text-aux: 0.75rem; /* 12px — secondary body, tabs */
+  --text-ui: var(--mica-ui-compact, 13px); /* 导航与紧凑列表 */
   --text-body: 0.875rem; /* 14px — Arco small controls and primary body text */
   --text-subhead: 0.875rem; /* 14px — emphasized rows */
   --text-title: 1rem; /* 16px — section titles */
   --text-heading: 1.125rem; /* 18px — page headers */
 
-  --font-sans:
-    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'SF Pro Text', 'SF Pro Display',
-    sans-serif;
+  --font-sans: 'Segoe WPC', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
 
   /* Align the shell with Arco's 2 / 4 / 8px radius ladder. */
@@ -68,9 +67,7 @@
      一处改动就同步整页：同桌摆放的控件高度不一致，读起来就是没对齐。 */
   --control-h: 28px;
 
-  /* 共享卡片表面：分组卡片、左右分栏面板、插件卡、主题卡、统计/时间线卡都取这一份，
-     与普通次按钮（--panel-muted + --radius-sm）对齐——灰底、2px 圆角、不画外框；
-     不要再在单个组件里各写一套底色与圆角。 */
+  /* 共享卡片表面独立于次按钮、输入框和选中态。 */
   --card-bg: var(--panel-muted);
   --card-radius: var(--radius-sm);
   width: 100%;
@@ -86,6 +83,11 @@
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   box-sizing: border-box;
+}
+
+/* 浅色只把大块卡片往画布色收，保留小控件边界和点击反馈。 */
+html[data-appearance='light'] .mica-config-ui {
+  --card-bg: color-mix(in srgb, var(--panel-muted) 55%, var(--bg));
 }
 
 /* 亮色皮肤：只覆盖颜色变量与 color-scheme，尺寸、间距、字体沿用暗色那一套。
@@ -417,8 +419,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .nav-group-label {
     padding: 0 10px 2px;
-    color: var(--text-faint);
-    font-size: 10.5px;
+    color: var(--text-soft);
+    font-size: var(--text-micro);
     font-weight: 600;
     letter-spacing: 0.06em;
     line-height: 1.5;
@@ -436,12 +438,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     gap: 8px;
     padding: 0 10px;
     border: 0;
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text);
     text-align: left;
     cursor: pointer;
-    font-size: 13px;
+    font-size: var(--text-ui);
     font-weight: 500;
     transition:
       background 100ms ease,
@@ -493,7 +495,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .nav-label {
     min-width: 0;
-    font-size: 13px;
+    font-size: var(--text-ui);
     /* 按钮本体上的 `font: inherit` 通用规则（特异性更高）会盖掉 .nav-item 的字重，
        所以字重直接写在标签这一层。 */
     font-weight: 500;
@@ -511,7 +513,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .settings-search .arco-input-group-prefix {
     display: inline-flex;
-    color: var(--text-soft);
+    color: var(--mica-arco-placeholder);
+  }
+
+  .settings-search .arco-input {
+    font-size: var(--mica-ui-search);
+    line-height: 22px;
   }
 
   .settings-results {
@@ -544,6 +551,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     /* 结果名可拖选复制；拖选松手不跳转，由行 onClick 拦截。 */
     -webkit-user-select: text;
     user-select: text;
+  }
+
+  .settings-result .nav-label {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .settings-result[aria-selected='true'] {
@@ -595,11 +608,12 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    padding: 16px 26px 20px;
+    padding: 16px 24px 20px;
     background: var(--bg);
   }
 
   .page-frame {
+    container: settings-frame / inline-size;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     width: 100%;
@@ -618,13 +632,13 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     align-items: flex-start;
     justify-content: space-between;
     gap: 16px;
-    padding: 0 2px 12px;
+    padding: 0 0 12px;
     border-bottom: 1px solid var(--line-soft);
   }
 
   .page-head-copy {
     display: grid;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
   }
 
@@ -639,7 +653,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     flex: none;
     margin: 0;
     font-size: var(--text-heading);
-    font-weight: 650;
+    font-weight: 600;
     line-height: 1.3;
     letter-spacing: -0.01em;
   }
@@ -680,6 +694,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .page-path-file {
     flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--text-soft);
   }
 
@@ -849,6 +866,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
      以前的做法是每行一条 hairline + 10px 内边距，页面读起来像一张密表：字段挤成一团、
      分不出重点。标签改成 Arco 横排的样子：固定列、右对齐、14px，与控件第一行对齐。 */
   .settings-group {
+    --group-gutter: 20px;
     min-width: 0;
     overflow: hidden;
     border: 0;
@@ -858,10 +876,11 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .settings-group-head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding: 16px 20px 2px;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 16px var(--group-gutter) 0;
   }
 
   .settings-group-copy {
@@ -873,7 +892,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .settings-group-copy h2 {
     margin: 0;
     color: var(--text);
-    font-size: var(--text-body);
+    font-size: var(--text-title);
     font-weight: 600;
     letter-spacing: 0.005em;
     line-height: 1.4;
@@ -890,23 +909,27 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     display: flex;
     flex: 0 0 auto;
     align-items: center;
+    max-width: 100%;
+    flex-wrap: wrap;
     gap: 8px;
   }
 
   /* 表单项的左右内边距归分组：行本身不再带内边距，间距统一由项的 margin-bottom 给。 */
   .settings-group-body {
-    padding: 14px 20px 20px;
+    container: fields / inline-size;
+    padding: 16px var(--group-gutter) 20px;
   }
 
   /* 分组里直接放的提示条（配置不完整、保存失败）：与表单项同宽，别贴着边框。 */
   .settings-group > .plugin-health,
   .settings-group > .ui-alert {
-    margin: 0 20px 16px;
+    margin: 0 var(--group-gutter) 16px;
   }
 
   .setting-row {
     display: grid;
-    grid-template-columns: 150px minmax(0, 1fr);
+    grid-template-columns: var(--label-width, 150px) minmax(0, 1fr);
+    min-width: 0;
     align-items: start;
     /* Arco Form 横排：标签列与控件之间 16px，表单项之间 20px，不画行分隔线。 */
     gap: 16px;
@@ -925,7 +948,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   .setting-row-label {
-    display: grid;
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-start;
     gap: 2px;
     min-width: 0;
     /* Arco 横排标签右对齐；14px 字在 28px 高控件前对齐第一行文字：
@@ -936,15 +961,38 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
   .setting-row.is-wide .setting-row-label {
     padding-top: 0;
-    gap: 3px;
+    justify-content: flex-start;
     text-align: left;
   }
 
-  .setting-row-name {
+  .setting-row-label .arco-btn.setting-help {
+    padding: 0;
+    width: 20px;
+    height: 20px;
     color: var(--text-soft);
+    border-radius: var(--radius-sm);
+  }
+
+  .setting-row-label .arco-btn.setting-help:is(:hover, :focus-visible, [aria-expanded='true']) {
+    color: var(--text);
+    background: var(--overlay);
+  }
+
+  .setting-help-text {
+    display: block;
+    font-size: var(--text-ui);
+    line-height: 1.55;
+    color: var(--text);
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+  }
+
+  .setting-row-name {
+    color: var(--text);
     font-size: var(--text-body);
-    font-weight: 400;
+    font-weight: 500;
     line-height: 1.45;
+    overflow-wrap: anywhere;
   }
 
   /* Arco Form 的必填星号：红色、比标签小一档，贴在标签文字前面。 */
@@ -969,6 +1017,17 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     min-width: 0;
   }
 
+  /* 横排时开关所在首行和输入框等高，让 16px 的开关与标签居中对齐。 */
+  @container fields (width >= 320px) {
+    .setting-row:not(.is-wide) .setting-row-control:has(> .ui-switch:first-child) {
+      grid-template-rows: var(--control-h);
+    }
+
+    .setting-row-control > .ui-switch:first-child {
+      align-self: center;
+    }
+  }
+
   /* 行内的单行输入不收满整行：分组有一千像素宽时，一个地址框铺到底会读成搜索栏。
      多行文本要占满，数字框按内容长度收窄。 */
   .setting-row-control > .arco-input,
@@ -982,37 +1041,54 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     line-height: 1.5715;
   }
 
-  /* 窄容器（抽屉里的嵌入面板、手机）改单列：150px 的标签列会把控件挤成一条缝，
-     口令框这种连自己填了什么字都看不见。折成 Arco 竖排——标签回左边压在控件上方。
-     按容器宽度折，不按视口——同一页既可能在整窗里，也可能在 340px 的抽屉里。 */
-  @container page (max-width: 460px) {
+  /* 先缩标签列，剩余宽度不足以放下约 210px 的控件时才上下排。弹窗按自己的可用宽度判断。 */
+  @container fields (max-width: 540px) {
+    .setting-row:not(.is-wide) {
+      --label-width: 96px;
+      column-gap: 12px;
+    }
+  }
+
+  @container fields (width < 320px) {
     .setting-row {
       grid-template-columns: minmax(0, 1fr);
-      gap: 8px;
+      row-gap: 6px;
     }
 
-    .setting-row .setting-row-label {
+    .setting-row-label {
       padding-top: 0;
+      justify-content: flex-start;
       text-align: left;
     }
   }
 
-  /* 弹窗里是 Arco 竖排表单：标签在上、控件占满整行（弹窗不宽，420px 的收窄只会留空尾巴），
-     项间距改由 dialog-form 的 gap 给，行本身不再叠一层 margin。 */
-  .dialog-form .setting-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-    margin-bottom: 0;
+  @container page (max-width: 460px) {
+    .settings-group {
+      --group-gutter: 12px;
+    }
+
+    .settings-group-head {
+      padding-top: 12px;
+    }
+
+    .settings-group-body {
+      padding-block: 12px 16px;
+    }
+
+    .settings-group-body .setting-row:not(:last-child) {
+      margin-bottom: 16px;
+    }
   }
 
-  .dialog-form .setting-row-label {
-    padding-top: 0;
-    text-align: left;
+  /* 弹窗间距交给 dialog-form；控件铺满右栏，模型输入与「添加」按钮合占这一列。 */
+  .dialog-form .setting-row {
+    margin-bottom: 0;
   }
 
   .dialog-form .setting-row-control > .arco-input,
   .dialog-form .setting-row-control > .arco-input-group-wrapper,
   .dialog-form .setting-row-control > .arco-select,
+  .dialog-form .config-chip-add,
   .dialog-form .config-input-with-action {
     max-width: none;
   }
@@ -2246,6 +2322,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
       min-width: 0;
       overflow-x: auto;
       overscroll-behavior-x: contain;
+      scroll-padding-inline: 8px;
       scrollbar-width: thin;
     }
 
@@ -2330,7 +2407,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
       padding-block: 6px;
     }
 
-    .page-head,
     .collapsible-summary {
       grid-template-columns: 1fr;
       flex-direction: column;
@@ -2351,6 +2427,40 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
       min-height: 360px;
     }
 
+  }
+
+  /* 操作栏按内容区实际宽度换行，不因为设备窄就把单个刷新按钮挤到第三行。 */
+  @container settings-frame (max-width: 600px) {
+    .page-head {
+      gap: 8px;
+      padding-bottom: 8px;
+    }
+
+    .page-head-copy {
+      flex: 1;
+    }
+
+    .page-head-title {
+      gap: 8px;
+    }
+
+    .page-head-actions {
+      max-width: 100%;
+      flex: none;
+    }
+
+    .page-head:has(.toolbar > button ~ button) {
+      flex-direction: column;
+    }
+
+    .page-head:has(.toolbar > button ~ button) .page-head-copy {
+      flex: none;
+      width: 100%;
+    }
+
+    .page-panel {
+      padding-top: 12px;
+    }
   }
 
   /* Chat transcript (ChatGPT-like) */
@@ -2568,7 +2678,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   }
 
   .prompt-search::placeholder {
-    color: var(--text-faint);
+    color: var(--mica-arco-placeholder);
   }
 
   .prompt-rail-meta {
@@ -2904,6 +3014,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   /* Sessions page tabs */
 
   .session-tabs {
+    position: relative;
     display: flex;
     /* 列布局里页签行是固定高度：让相邻的滚动区去抢剩下的空间，不把标签压扁。 */
     flex: none;
@@ -2946,11 +3057,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     background: var(--overlay-strong);
   }
 
-  .session-detail-nav .session-tab-active::after {
-    inset-inline: 9px;
-    background: var(--accent);
-  }
-
   .session-detail-nav .session-tab:focus-visible {
     outline: 2px solid var(--blue);
     outline-offset: -2px;
@@ -2970,16 +3076,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     transition: color 100ms ease;
   }
 
-  .session-tab::after {
-    content: '';
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    height: 2px;
-    border-radius: 2px;
-    background: transparent;
-    transition: background 120ms ease;
+  .session-tabs .mica-selection-rail {
+    color: var(--accent);
   }
 
   .session-tab:hover {
@@ -2989,10 +3087,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   .session-tab-active {
     color: var(--text);
     font-weight: 600;
-  }
-
-  .session-tab-active::after {
-    background: var(--text);
   }
 
   .session-tab-dirty {
@@ -3725,23 +3819,15 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-weight: 500;
   }
 
-  .modal-close {
+  .arco-btn.modal-close {
     width: 26px;
     height: 26px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    background: transparent;
     color: var(--text-soft);
-    cursor: pointer;
-    transition: background 100ms ease;
   }
 
-  .modal-close:hover {
-    border-color: var(--line);
-    background: var(--panel);
+  .arco-btn.modal-close:is(:hover, :focus-visible) {
+    color: var(--text);
+    background: var(--overlay);
   }
 
   .modal-body {
@@ -3754,9 +3840,11 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
    弹窗在现代 Chromium 中同样被禁止 —— 所以这里一律走应用内弹窗。 */
 
   .dialog-form {
+    container: fields / inline-size;
+    --label-width: 96px;
     display: grid;
-    /* Arco Form 的项间距；SettingRow 在弹窗里是竖排，margin 归零（见上），只靠这一份 gap。 */
-    gap: 20px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
 
   .dialog-message {
@@ -3765,17 +3853,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     font-size: 13.5px;
     line-height: 1.6;
     overflow-wrap: anywhere;
-  }
-
-  .dialog-field {
-    display: grid;
-    gap: 8px;
-  }
-
-  .dialog-field > span {
-    color: var(--text-soft);
-    font-size: var(--text-body);
-    font-weight: 400;
   }
 
   .dialog-actions {
@@ -4000,10 +4077,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     border-top: 1px solid var(--line-soft);
   }
 
-  .entry-row.is-open {
-    background: color-mix(in srgb, var(--panel-muted) 45%, transparent);
-  }
-
   .entry-row-head {
     display: flex;
     align-items: center;
@@ -4091,16 +4164,106 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     line-height: 15px;
   }
 
-  /* 展开体：字段行与上面的标题行左边对齐（多让出 14px 给标题的箭头位） */
+  /* 展开沿用分组底色，标题和字段只靠留白分开。分隔线只放在相邻条目之间。 */
   .entry-row-body {
-    /* 分组体已给 20px 内边距；这里多让 16px = 箭头位，让字段标签落在标题名左缘稍右一点。
-       底部 16px 是给最后一行与下一条目的呼吸；末条目由分组体的下内边距接住。 */
     padding: 16px 0 16px 16px;
-    border-top: 1px solid var(--line-soft);
   }
 
   .entry-row:last-child .entry-row-body {
     padding-bottom: 0;
+  }
+
+  /* 默认模型和服务商共用一个标签列与控件起点。 */
+  .config-model-form {
+    --label-width: 120px;
+  }
+
+  .config-model-form .entry-row-body {
+    padding-inline-start: 0;
+  }
+
+  .config-model-form .settings-empty,
+  .config-model-form .config-field-count {
+    color: var(--text-soft);
+  }
+
+  .config-model-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .config-model-form .config-model-fields .setting-row {
+    margin: 0;
+  }
+
+  .provider-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .provider-row .entry-row-toggle {
+    flex: 1;
+    user-select: text;
+  }
+
+  .provider-row .entry-row-name {
+    flex: 0 1 auto;
+    max-width: 50%;
+  }
+
+  .provider-protocol,
+  .provider-model-count {
+    color: var(--text-soft);
+    font-size: var(--text-aux);
+  }
+
+  .provider-protocol {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .provider-model-count {
+    margin-left: auto;
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .provider-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    /* 右侧与标题行的模型数对齐，底部另留空间，不让按钮贴住折叠区边缘。 */
+    padding: 0 12px 8px 0;
+    color: var(--text-soft);
+    font-size: var(--text-aux);
+  }
+
+  .provider-actions > .ui-button {
+    margin-inline-start: auto;
+  }
+
+  .provider-advanced > svg {
+    transition: transform var(--motion-base, 140ms) var(--ease-soft, ease);
+  }
+
+  .provider-advanced[aria-expanded='true'] > svg {
+    transform: rotate(90deg);
+  }
+
+  .provider-headers {
+    padding-top: 12px;
+  }
+
+  @container page (max-width: 600px) {
+    .entry-row-body {
+      padding-inline-start: 0;
+    }
+
+    .provider-protocol {
+      display: none;
+    }
   }
 
   /* 服务商的「测试连接」：按钮后面跟一行结论，成功 / 失败只换颜色 */
@@ -4238,13 +4401,6 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     color: var(--text-faint);
     font-size: var(--text-micro);
     font-weight: 500;
-  }
-
-  .config-field-hint {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: var(--text-aux);
-    line-height: 1.5;
   }
 
   /* 窄屏：标题行只留名称和协议，地址摘要没地方放，挤一起会两边都被裁掉 */
@@ -5468,8 +5624,10 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
 .capability-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
-  overflow: hidden;
+  /* 滚动由 page-panel 负责，避免裁圆角的容器阻止页签吸顶。 */
+  overflow: clip;
 }
 
 .capability-plugin-actions,
@@ -5482,13 +5640,42 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 }
 
 .capability-card > .session-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-inline: 16px;
+  background: var(--card-bg);
   overflow-x: auto;
   flex-wrap: nowrap;
 }
 
 .capability-card .session-tab {
   flex: none;
+  font-size: var(--text-ui);
+  line-height: 18px;
   white-space: nowrap;
+}
+
+/* 窄页把数量放到标签下面，四个入口同时露出。保留横向滚动应对更长的翻译。 */
+@container page (max-width: 480px) {
+  .capability-card > .session-tabs {
+    gap: 8px;
+    padding-inline: 12px;
+    justify-content: space-between;
+  }
+
+  .capability-card .arco-btn.session-tab {
+    flex-direction: column;
+    min-width: 44px;
+    min-height: 48px;
+    padding-block: 6px;
+    font-size: var(--text-aux);
+  }
+
+  .capability-card .session-tab-count {
+    margin-left: 0;
+    line-height: 16px;
+  }
 }
 
 .capability-plugin-row {
@@ -5567,24 +5754,21 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 .prompt-control-list {
   display: grid;
   align-content: start;
-  gap: 6px;
-  padding: 14px;
+  padding-block: 4px;
 }
 
 .prompt-control-row {
   position: relative;
   overflow: hidden;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-md);
-  background: var(--panel);
 }
 
-.prompt-control-row:hover {
-  border-color: var(--line);
+.prompt-control-row + .prompt-control-row {
+  border-top: 1px solid var(--line-soft);
 }
 
+.prompt-control-row:hover,
 .prompt-control-row.is-open {
-  border-color: var(--line);
+  background: var(--overlay);
 }
 
 .prompt-control-row.is-off .prompt-control-title {
@@ -5617,9 +5801,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 .prompt-control-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-height: 44px;
-  padding: 0 12px 0 6px;
+  padding: 0 16px 0 12px;
 }
 
 .prompt-control-grip {
@@ -5657,7 +5841,7 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 10px 2px;
+  padding: 10px 0;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -5669,10 +5853,17 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 .prompt-control-title {
   overflow: hidden;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--text-ui);
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: color 120ms ease;
+}
+
+.prompt-control-toggle .ui-tag {
+  max-width: 38%;
+  color: var(--text-soft);
+  background: transparent;
+  font-size: var(--text-aux);
 }
 
 .prompt-control-source {
@@ -5694,15 +5885,19 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 }
 
 /* 展开/收起走一条高度过渡：0fr → 1fr 不用量高度，收起后编辑器才卸载。
-   时长与 PromptControlsPanel 的 BODY_ANIMATION_MS 对齐。 */
-.prompt-control-body-wrap {
+   服务商与提示词共用，时长与 useBodyAnimation 的 BODY_ANIMATION_MS 对齐。 */
+.settings-fold {
   display: grid;
   grid-template-rows: 0fr;
   overflow: hidden;
-  transition: grid-template-rows 160ms ease;
+  transition: grid-template-rows 160ms var(--ease-soft, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-.prompt-control-body-wrap.is-open {
+.provider-clip {
+  min-height: 0;
+}
+
+.settings-fold.is-open {
   grid-template-rows: 1fr;
 }
 
@@ -5754,12 +5949,8 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
     justify-content: flex-end;
   }
 
-  .prompt-control-list {
-    padding: 10px;
-  }
-
   .prompt-control-body {
-    padding: 0 10px 10px;
+    padding: 0 16px 12px;
   }
 
   .prompt-control-editor {
@@ -5768,7 +5959,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .prompt-control-body-wrap,
+  .entry-row-chevron,
+  .provider-advanced > svg,
+  .settings-fold,
   .prompt-control-chevron,
   .prompt-control-title {
     transition: none;
@@ -5777,19 +5970,35 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
 
 .session-tab-count {
   margin-left: 6px;
-  color: var(--text-faint);
+  color: var(--text-soft);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.capability-list-block {
+  container: capabilities / inline-size;
 }
 
 .capability-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 38px;
-  padding: 0 16px;
+  gap: 4px 12px;
+  min-height: 40px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--line-soft);
+}
+
+/* 清单内的 Checkbox 默认只给读屏文字。独立的筛选动作没有相邻名称，需要显式显示。 */
+.capability-toolbar .ui-checkbox-label {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  margin-inline-start: 6px;
+  font-size: var(--text-aux);
 }
 
 .capability-count {
@@ -5813,40 +6022,35 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   list-style: none;
 }
 
-/* 开关 / 名称 / 描述三列，描述单行省略，点开看全文 */
-.capability-row {
+/* 详情按钮与右侧开关是并列的键盘落点，组内只保留详情。 */
+.capability-row,
+.capability-group-head {
   display: grid;
-  /* 名称列定宽：工具名都很短，按比例分配会让描述列离得很远 */
-  grid-template-columns: 30px minmax(120px, 200px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 32px;
   align-items: center;
   gap: 12px;
   padding: 0 16px;
-  min-height: 40px;
+}
+
+.capability-row > .ui-switch,
+.capability-group-head > .ui-switch {
+  justify-self: end;
 }
 
 .capability-row + .capability-row {
   border-top: 1px solid var(--line-soft);
 }
 
-.capability-row:hover {
-  background: var(--hover, var(--overlay));
-}
-
-/* 工具分组：组头是同一套滑块 + 组名 + 启用计数，点它是整组开关。
-   组内行缩进一格，读起来是「这个组的成员」，但开关仍然逐行可点。 */
 .capability-group + .capability-group,
-.capability-group + .capability-row {
+.capability-group + .capability-row,
+.capability-row + .capability-group {
   border-top: 1px solid var(--line);
 }
 
 .capability-group-head {
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 34px;
-  padding: 0 16px;
-  background: var(--panel-muted);
+  grid-template-columns: minmax(0, 1fr) auto 32px;
+  min-height: 38px;
+  background: var(--overlay-strong);
 }
 
 .capability-group-head.is-disabled {
@@ -5863,8 +6067,9 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   white-space: nowrap;
 }
 
-.capability-group-count {
-  color: var(--text-faint);
+.capability-group-count,
+.capability-off-label {
+  color: var(--text-soft);
   font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -5877,78 +6082,84 @@ html[data-theme='tokyo-night-light'] .mica-config-ui {
   list-style: none;
 }
 
-.capability-group-items .capability-row {
-  padding-left: 46px;
+.capability-row .capability-info {
+  display: grid;
+  grid-template-columns: min(32%, 240px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: auto;
+  min-height: 39px;
+  padding: 6px 0;
+  border: 0;
+  text-align: left;
+  user-select: text;
 }
 
-/* 整行可点开详情：只有滑块改启用状态，正文点击留给「看详情」 */
-.capability-row.is-clickable {
-  cursor: pointer;
+.capability-group-items .capability-name {
+  padding-left: 14px;
+}
+
+.capability-name,
+.capability-description,
+.capability-source {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .capability-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.5;
-  white-space: nowrap;
-  cursor: pointer;
+  font-size: var(--text-ui);
 }
 
-.capability-name-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.capability-name .ui-tag {
-  flex: none;
-  max-width: 130px;
-  overflow: hidden;
+.capability-name:has(.capability-technical-name) {
   font-family: var(--font-sans);
-  text-overflow: ellipsis;
+  font-weight: 500;
 }
 
 .capability-technical-name {
   margin-left: 6px;
-  color: var(--text-faint);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 400;
+  color: var(--text-soft);
+  font-size: var(--text-micro);
 }
 
-.capability-description {
-  min-width: 0;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  overflow: hidden;
-  color: var(--text-faint);
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1.6;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background 100ms ease,
-    color 100ms ease;
+.capability-description,
+.capability-source {
+  color: var(--text-soft);
+  font-size: var(--text-aux);
 }
 
-.capability-description:hover {
-  background: var(--hover, var(--overlay-strong));
+.capability-row.is-off .capability-name {
   color: var(--text-soft);
 }
 
-.capability-description-empty {
-  cursor: default;
+.capability-source {
+  max-width: 18cqi;
+  font-size: var(--text-micro);
+}
+
+@container capabilities (max-width: 620px) {
+  .capability-row .capability-info {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 8px;
+    padding: 8px 0;
+  }
+
+  .capability-source {
+    grid-area: 1 / 2;
+    max-width: 30cqi;
+  }
+
+  .capability-description {
+    grid-column: 1 / -1;
+  }
+
+  .capability-group-items .capability-description {
+    padding-left: 14px;
+  }
 }
 
 .capability-detail-title {

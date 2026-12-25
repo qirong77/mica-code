@@ -1,4 +1,8 @@
-import { Switch, Tag } from './Ui.js';
+import { useState } from 'react';
+import { Checkbox, Switch } from './Ui.js';
+import { ArcoAction } from './ArcoSettings.js';
+import { CAPABILITY_LABELS as L } from '../labels.js';
+import { clickCameFromTextSelection } from '../textSelection.js';
 import { SessionTabs } from './SessionTabs.js';
 import { buildCapabilitySections } from '../capabilityGroups.js';
 import type { CapabilityGroupRef } from '../capabilityGroups.js';
@@ -31,7 +35,7 @@ export type CapabilityItem = {
 };
 
 /**
- * 能力列表：页签 + 计数行 + 「开关 / 名称 / 描述」三列。
+ * 能力列表：页签 + 计数行 + 「名称 / 描述 / 来源 / 开关」。
  *
  * **设置页与会话弹窗共用这一份**——两处列的是同一批工具、技能与 MCP 服务，只是默认值
  * 与会话开关的数据源不同。之前各写一套，于是页签形态、列宽、能否点开详情全对不上。
@@ -75,41 +79,56 @@ export function CapabilityList({
   onOpenDetail?: ((item: CapabilityItem) => void) | null;
   showTabs?: boolean;
 }) {
+  const [filteredGroup, setFilteredGroup] = useState<string | null>(null);
+  const onlyDisabled = filteredGroup === group;
+  // 先用完整目录分组。筛选只影响展示，不改变整组开关的成员、状态或计数。
   const sections = buildCapabilitySections(items, isEnabled);
+  const disabledCount = items.length - sections.reduce((count, section) => count + section.enabledCount, 0);
 
   const renderRow = (item: CapabilityItem, grouped = false) => {
-    const sourceLabel = capabilitySourceLabel(item);
-    return (
-      <li
-        key={item.name}
-        className={`capability-row${disabled ? ' is-disabled' : ''}${onOpenDetail ? ' is-clickable' : ''}`}
-        onClick={onOpenDetail ? () => onOpenDetail(item) : undefined}
-      >
-        {/* 开关区拦住冒泡：点滑块只改启用状态，不打开详情 */}
-        <span onClick={(event) => event.stopPropagation()}>
-          {!grouped ? (
-            <Switch
-              id={`capability-${group}-${item.name}`}
-              checked={isEnabled(item.name)}
-              label={item.name}
-              disabled={disabled}
-              onChange={(checked) => onToggle(item.name, checked)}
-            />
-          ) : null}
+    const enabled = isEnabled(item.name);
+    if (onlyDisabled && enabled) return null;
+    const source = capabilitySourceLabel(item);
+    const sourceLabel = grouped && source === `插件 ${item.group?.label}` ? null : source;
+    const info = (
+      <>
+        <span className="capability-name" title={item.displayName ? `${item.displayName} · ${item.name}` : item.name}>
+          {item.displayName ?? item.name}
+          {item.displayName ? <code className="capability-technical-name">{item.name}</code> : null}
         </span>
-        <div className="capability-name" title={item.name}>
-          <span className="capability-name-text">
-            {item.displayName ?? item.name}
-            {item.displayName ? <code className="capability-technical-name">{item.name}</code> : null}
-          </span>
-          {sourceLabel ? <Tag>{sourceLabel}</Tag> : null}
-        </div>
-        <span
-          className={`capability-description${item.description ? '' : ' capability-description-empty'}`}
-          title={item.description || undefined}
-        >
+        <span className="capability-description" title={item.description || undefined}>
           {item.description || '—'}
         </span>
+        {sourceLabel ? <span className="capability-source" title={sourceLabel}>{sourceLabel}</span> : null}
+      </>
+    );
+    return (
+      <li key={item.name} className={`capability-row${enabled ? '' : ' is-off'}`}>
+        {onOpenDetail ? (
+          <ArcoAction
+            className="capability-info mica-arco-row"
+            aria-label={`查看 ${item.displayName ?? item.name} 详情`}
+            aria-haspopup="dialog"
+            onClick={(event) => {
+              if (!clickCameFromTextSelection(event)) onOpenDetail(item);
+            }}
+          >
+            {info}
+          </ArcoAction>
+        ) : (
+          <span className="capability-info">{info}</span>
+        )}
+        {!grouped ? (
+          <Switch
+            id={`capability-${group}-${item.name}`}
+            checked={enabled}
+            label={item.name}
+            disabled={disabled}
+            onChange={(checked) => onToggle(item.name, checked)}
+          />
+        ) : !enabled ? (
+          <span className="capability-off-label">关闭</span>
+        ) : null}
       </li>
     );
   };
@@ -125,11 +144,23 @@ export function CapabilityList({
           {countLabel}
           {status ? <span className="capability-status">{status}</span> : null}
         </span>
+        <Checkbox
+          size="compact"
+          label={`${L.onlyDisabled} (${disabledCount})`}
+          checked={onlyDisabled}
+          disabled={!onlyDisabled && disabledCount === 0}
+          onChange={(checked) => setFilteredGroup(checked ? group : null)}
+        />
       </div>
 
       <ul className="capability-list">
-        {items.length === 0 ? <li className="capability-empty">暂无可用项</li> : null}
+        {onlyDisabled && disabledCount === 0 ? (
+          <li className="capability-empty" role="status">{L.noneDisabled}</li>
+        ) : items.length === 0 ? (
+          <li className="capability-empty">暂无可用项</li>
+        ) : null}
         {sections.map((section) => {
+          if (onlyDisabled && section.state === 'all') return null;
           if (section.key === null || section.items.length === 1) {
             const item = section.items[0];
             return item ? renderRow(item) : null;
@@ -140,25 +171,18 @@ export function CapabilityList({
                 className={`capability-group-head${disabled ? ' is-disabled' : ''}`}
                 title={`${section.label}：${section.enabledCount}/${section.items.length} 启用`}
               >
-                <span onClick={(event) => event.stopPropagation()}>
-                  <Switch
-                    id={`capability-group-${group}-${section.key}`}
-                    checked={section.state === 'all'}
-                    label={section.label ?? section.key}
-                    disabled={disabled || !onToggleGroup}
-                    onChange={(checked) =>
-                      onToggleGroup?.(
-                        section.items.map((item) => item.name),
-                        checked,
-                      )
-                    }
-                  />
-                </span>
-                <span className="capability-group-label">{section.label}</span>
+                <span className="capability-group-label" title={section.label ?? section.key}>{section.label}</span>
                 <span className="capability-group-count">
                   {section.enabledCount}/{section.items.length}
                   {section.state === 'partial' ? ' · 部分启用' : ''}
                 </span>
+                <Switch
+                  id={`capability-group-${group}-${section.key}`}
+                  checked={section.state === 'all'}
+                  label={`${section.label ?? section.key}（整组）`}
+                  disabled={disabled || !onToggleGroup}
+                  onChange={(checked) => onToggleGroup?.(section.items.map((item) => item.name), checked)}
+                />
               </div>
               <ul className="capability-group-items">{section.items.map((item) => renderRow(item, true))}</ul>
             </li>

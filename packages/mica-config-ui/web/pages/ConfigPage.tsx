@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TextEditor } from '../components/TextEditor.js';
+import { confirmDialog } from '../components/DialogHost.js';
 import { PageFrame } from '../components/PageFrame.js';
 import { ProviderEditor } from '../components/ProviderEditor.js';
 import { AddProviderDialog } from '../components/AddProviderDialog.js';
@@ -106,8 +107,20 @@ export function ConfigPage({ jump }: { jump?: SettingResult | null } = {}) {
   }
 
   /** 删除后索引会整体前移，展开这种按序号记录的本地状态要跟着挪。 */
-  function removeProvider(index: number) {
-    applyDraft(removeProviderDraft(draft ?? {}, index));
+  async function removeProvider(index: number) {
+    if (!draft || providers.length < 2) return;
+    const id = readProviderDraft(providers[index]).id;
+    const confirmed = await confirmDialog({
+      title: `删除服务商「${id.trim() || '未命名'}」？`,
+      message:
+        id && defaultModel.provider === id
+          ? '默认模型正在使用这个服务商。删除后，须重新选择默认模型或恢复自动选择才能自动保存。'
+          : '此服务商及其密钥、模型将从配置中删除，无法撤销。',
+      confirmText: '删除',
+      danger: true,
+    });
+    if (!confirmed) return;
+    applyDraft(removeProviderDraft(draft, index));
     setExpanded((prev) => shiftIndexSet(prev, index));
   }
 
@@ -177,12 +190,14 @@ export function ConfigPage({ jump }: { jump?: SettingResult | null } = {}) {
   }, []);
 
   const providers = draft ? providerEntries(draft) : [];
+  const emptyForm = !jsonMode && !providers.length && (draft?.providers === undefined || Array.isArray(draft.providers));
   const defaultModel = readDefaultModelDraft(draft ?? {});
   const providerOptions = providers.map(readProviderDraft).filter((provider) => provider.id);
+  const firstEnabled = providerOptions.find((provider) => !provider.disabled);
   const selectedDefaultProvider = providerOptions.find((provider) => provider.id === defaultModel.provider);
   const modelOptions = (selectedDefaultProvider?.models ?? []).map((model) => ({ value: model, label: model }));
   const providerSelectOptions = [
-    { value: '', label: '跟随第一个启用服务商' },
+    { value: '', label: firstEnabled ? `自动 · ${firstEnabled.id}` : '自动选择' },
     ...providerOptions.filter((provider) => !provider.disabled).map((provider) => ({
       value: provider.id,
       label: provider.id,
@@ -204,10 +219,55 @@ export function ConfigPage({ jump }: { jump?: SettingResult | null } = {}) {
       : { value: source.path, title: `本机 SQLite · revision ${source.revision}` }
     : undefined;
 
+  const providerGroup = draft && (
+    <SettingsGroup
+      settingId="providers"
+      title={
+        <>
+          服务商<span className="config-field-count">{providers.length}</span>
+        </>
+      }
+      actions={
+        <Button type="primary" icon={<AddIcon size={15} />} onClick={() => setAddingProvider(true)}>
+          添加服务商
+        </Button>
+      }
+    >
+      {providers.length === 0 ? (
+        <p className="settings-empty">添加服务商并填写模型，即可开始对话。</p>
+      ) : (
+        providers.map((raw, index) => (
+          <ProviderEditor
+            key={index}
+            raw={raw}
+            index={index}
+            removable={providers.length > 1}
+            errorFor={(field) => errors.get(`providers.${index}.${field}`)}
+            hasError={
+              errors.has(`providers.${index}`) || [...errors.keys()].some((key) => key.startsWith(`providers.${index}.`))
+            }
+            expanded={expanded.has(index)}
+            onToggleExpanded={() =>
+              setExpanded((prev) => {
+                const next = new Set(prev);
+                if (next.has(index)) next.delete(index);
+                else next.add(index);
+                return next;
+              })
+            }
+            onChange={(next) => applyDraft(writeProviderDraft(draft, index, next))}
+            onTest={testProvider}
+            onRemove={() => removeProvider(index)}
+          />
+        ))
+      )}
+    </SettingsGroup>
+  );
+
   return (
     <PageFrame
       title="配置"
-      description="服务商、模型列表与新会话的默认模型"
+      description="管理服务商和新会话使用的模型"
       path={sourcePath ?? (path || undefined)}
       actions={
         <div className="toolbar">
@@ -235,7 +295,9 @@ export function ConfigPage({ jump }: { jump?: SettingResult | null } = {}) {
             <Alert message={`JSON 无法解析，改好之前不会写盘：${jsonError}`} />
           </div>
         ) : null}
-        {issues.length > 0 ? <Alert message={`还有 ${issues.length} 处需要修正：${issues[0].message}`} /> : null}
+        {issues.length > 0 && !(emptyForm && issues.length === 1 && issues[0].key === 'providers') ? (
+          <Alert message={`还有 ${issues.length} 处需要修正：${issues[0].message}`} />
+        ) : null}
         {loading && !draft ? (
           <div className="page-loading">正在加载配置…</div>
         ) : jsonMode ? (
@@ -245,125 +307,90 @@ export function ConfigPage({ jump }: { jump?: SettingResult | null } = {}) {
             </div>
           </div>
         ) : !draft ? null : (
-          <div className="config-page-body">
-            <SettingsGroup
-              settingId="providers"
-              title="服务商"
-              description={
-                providers.length > 0
-                  ? `${providers.length} 个服务商决定可选的模型与鉴权`
-                  : '至少需要一个服务商才能发送消息'
-              }
-              actions={
-                <Button type="primary" icon={<AddIcon size={15} />} onClick={() => setAddingProvider(true)}>
-                  添加服务商
-                </Button>
-              }
-            >
-              {providers.length === 0 ? (
-                <p className="settings-empty">还没有服务商，按右上角「添加服务商」开始。</p>
-              ) : (
-                providers.map((raw, index) => (
-                  <ProviderEditor
-                    key={index}
-                    raw={raw}
-                    index={index}
-                    removable={providers.length > 1}
-                    errorFor={(field) => errors.get(`providers.${index}.${field}`)}
-                    hasError={[...errors.keys()].some((key) => key.startsWith(`providers.${index}.`))}
-                    expanded={expanded.has(index)}
-                    onToggleExpanded={() =>
-                      setExpanded((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(index)) next.delete(index);
-                        else next.add(index);
-                        return next;
-                      })
-                    }
-                    onChange={(next) => applyDraft(writeProviderDraft(draft, index, next))}
-                    onTest={testProvider}
-                    onRemove={() => removeProvider(index)}
-                  />
-                ))
-              )}
-            </SettingsGroup>
-
+          <div className="config-page-body config-model-form">
+            {providers.length === 0 ? providerGroup : null}
             <SettingsGroup
               title="新会话默认模型"
-              description="未配置时使用第一个启用服务商的第一个模型，以及该模型的默认 effort。"
               actions={
-                <Button
-                  disabled={draft.defaultModel === undefined}
-                  onClick={() => applyDraft(writeDefaultModelDraft(draft, { provider: '', model: '', effort: '' }))}
-                >
-                  清除默认模型
-                </Button>
+                draft.defaultModel !== undefined && (
+                  <Button
+                    size="mini"
+                    title="使用第一个启用服务商的首个模型和模型默认 Effort"
+                    onClick={() => applyDraft(writeDefaultModelDraft(draft, { provider: '', model: '', effort: '' }))}
+                  >
+                    恢复自动选择
+                  </Button>
+                )
               }
             >
               {errors.get('defaultModel') ? <Alert message={errors.get('defaultModel')!} /> : null}
-              <SettingRow label="服务商" htmlFor="default-model-provider" error={errors.get('defaultModel.provider')}>
-                <Select
-                  id="default-model-provider"
-                  value={defaultModel.provider}
-                  options={providerSelectOptions}
-                  renderFormat={() =>
-                    providerSelectOptions.find((option) => option.value === defaultModel.provider)?.label ??
-                    `${defaultModel.provider}（已不存在）`
-                  }
-                  error={errors.has('defaultModel.provider')}
-                  aria-label="默认服务商"
-                  onChange={(provider) => {
-                    const selected = providerOptions.find((option) => option.id === provider);
-                    applyDraft(
-                      writeDefaultModelDraft(draft, { provider, model: selected?.models[0] ?? '', effort: '' }),
-                    );
-                  }}
-                />
-              </SettingRow>
-              <SettingRow
-                label="模型"
-                htmlFor="default-model-name"
-                hint="选择该服务商下的模型。"
-                error={errors.get('defaultModel.model')}
-              >
-                <Select
-                  id="default-model-name"
-                  value={defaultModel.model || undefined}
-                  options={modelOptions}
-                  disabled={!defaultModel.provider || modelOptions.length === 0 || Boolean(selectedDefaultProvider?.disabled)}
-                  placeholder={defaultModel.provider ? '暂无可选模型' : '请先选择服务商'}
-                  renderFormat={() =>
-                    modelOptions.find((option) => option.value === defaultModel.model)?.label ??
-                    `${defaultModel.model}（已不存在）`
-                  }
-                  error={errors.has('defaultModel.model')}
-                  aria-label="默认模型"
-                  showSearch
-                  filterOption={(query, option) =>
-                    filterSelectOptions([{ value: String((option.props as { value: unknown }).value) }], query).length >
-                    0
-                  }
-                  onChange={(model) => applyDraft(writeDefaultModelDraft(draft, { ...defaultModel, model }))}
-                />
-              </SettingRow>
-              <SettingRow
-                label="Effort"
-                htmlFor="default-model-effort"
-                hint="可选，留空使用模型默认值；填写该模型支持的 effort。"
-                error={errors.get('defaultModel.effort')}
-              >
-                <Input
-                  id="default-model-effort"
-                  error={errors.has('defaultModel.effort')}
-                  value={defaultModel.effort}
-                  disabled={!defaultModel.provider}
-                  spellCheck={false}
-                  placeholder="使用模型默认值"
-                  aria-invalid={errors.has('defaultModel.effort')}
-                  onChange={(effort) => applyDraft(writeDefaultModelDraft(draft, { ...defaultModel, effort }))}
-                />
-              </SettingRow>
+              <div className="config-model-fields">
+                <SettingRow label="服务商" htmlFor="default-model-provider" error={errors.get('defaultModel.provider')}>
+                  <Select
+                    id="default-model-provider"
+                    disabled={!firstEnabled && draft.defaultModel === undefined}
+                    value={defaultModel.provider}
+                    options={providerSelectOptions}
+                    renderFormat={() =>
+                      providerSelectOptions.find((option) => option.value === defaultModel.provider)?.label ??
+                      `${defaultModel.provider}（已不存在）`
+                    }
+                    error={errors.has('defaultModel.provider')}
+                    aria-label="默认服务商"
+                    onChange={(provider) => {
+                      const selected = providerOptions.find((option) => option.id === provider);
+                      applyDraft(
+                        writeDefaultModelDraft(draft, { provider, model: selected?.models[0] ?? '', effort: '' }),
+                      );
+                    }}
+                  />
+                </SettingRow>
+                <SettingRow
+                  label="模型"
+                  htmlFor="default-model-name"
+                  error={errors.get('defaultModel.model')}
+                >
+                  <Select
+                    id="default-model-name"
+                    value={defaultModel.model || undefined}
+                    options={modelOptions}
+                    disabled={!defaultModel.provider || modelOptions.length === 0 || Boolean(selectedDefaultProvider?.disabled)}
+                    placeholder={
+                      defaultModel.provider ? '暂无可选模型' : firstEnabled?.models[0] ?? '请先配置服务商和模型'
+                    }
+                    renderFormat={() =>
+                      modelOptions.find((option) => option.value === defaultModel.model)?.label ??
+                      `${defaultModel.model}（已不存在）`
+                    }
+                    error={errors.has('defaultModel.model')}
+                    aria-label="默认模型"
+                    showSearch
+                    filterOption={(query, option) =>
+                      filterSelectOptions([{ value: String((option.props as { value: unknown }).value) }], query).length >
+                      0
+                    }
+                    onChange={(model) => applyDraft(writeDefaultModelDraft(draft, { ...defaultModel, model }))}
+                  />
+                </SettingRow>
+                <SettingRow
+                  label="Effort（可选）"
+                  htmlFor="default-model-effort"
+                  error={errors.get('defaultModel.effort')}
+                >
+                  <Input
+                    id="default-model-effort"
+                    error={errors.has('defaultModel.effort')}
+                    value={defaultModel.effort}
+                    disabled={!defaultModel.provider}
+                    spellCheck={false}
+                    placeholder="使用模型默认值"
+                    aria-invalid={errors.has('defaultModel.effort')}
+                    onChange={(effort) => applyDraft(writeDefaultModelDraft(draft, { ...defaultModel, effort }))}
+                  />
+                </SettingRow>
+              </div>
             </SettingsGroup>
+            {providers.length > 0 ? providerGroup : null}
           </div>
         )}
         {!jsonMode && addingProvider && draft ? (

@@ -65,11 +65,11 @@ describe('ChatComposer', () => {
     )
   })
 
-  it('highlights only the outer surface while editing, without moving content', () => {
+  it('uses only a subtle neutral border while editing, without a focus halo or layout shift', () => {
     const css = readFileSync(new URL('../assets/main-chat.css', import.meta.url), 'utf8')
     const focus = css.match(/\.chat-composer:has\(\.chat-composer-input :focus\)\s*\{([^}]+)\}/)?.[1]
-    expect(focus).toContain('border-color:')
-    expect(focus).not.toMatch(/border-width|padding|margin/)
+    expect(focus).toContain('border-color: var(--color-line)')
+    expect(focus).not.toMatch(/--color-accent|box-shadow|outline|border-width|padding|margin/)
     // 输入区自己不画 outline：卡里再套一圈线就是框里套框。
     expect(css).toMatch(/\.chat-composer-input > textarea:focus-visible \{[^}]*outline: none;/)
   })

@@ -131,7 +131,9 @@ export function SettingsSearch({
                   }}
                 >
                   <Icon size={14} aria-hidden="true" />
-                  <span className="nav-label">{result.label}</span>
+                  <span className="nav-label" title={result.label}>
+                    {result.label}
+                  </span>
                   <span className="settings-result-section">
                     {entries.find((entry) => entry.key === result.section)?.label}
                   </span>

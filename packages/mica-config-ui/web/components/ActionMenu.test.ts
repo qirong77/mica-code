@@ -1,6 +1,7 @@
-import type { ForwardRefRenderFunction, HTMLAttributes, KeyboardEvent, ReactElement } from 'react';
+import { createElement, type ForwardRefRenderFunction, type HTMLAttributes, type KeyboardEvent, type ReactElement } from 'react';
+import Dropdown from '@arco-design/web-react/es/Dropdown';
 import { describe, expect, it, vi } from 'vitest';
-import { MenuList, type MenuListProps } from './ActionMenu.js';
+import { MenuItem, MenuList, MenuSubmenu, type MenuListProps } from './ActionMenu.js';
 
 // Keep the existing Node-only UI test environment; focus targets model the DOM boundary.
 vi.mock('react', async (original) => ({
@@ -70,6 +71,37 @@ function menuFixture() {
 
   return { menu, ownerDocument, item, input, press };
 }
+
+describe('MenuSubmenu', () => {
+  it('delegates desktop hover, click, placement and collision handling to Arco', () => {
+    const children = createElement(MenuItem, { children: '角色' });
+    const droplist = createElement(MenuList, { children: '选项' });
+    const onVisibleChange = vi.fn();
+    const result = MenuSubmenu({ children, droplist, popupVisible: true, onVisibleChange });
+    expect(result.type).toBe(Dropdown);
+    expect(result.props).toMatchObject({
+      droplist,
+      trigger: ['hover', 'click'],
+      triggerProps: { position: 'rt', popupHoverStay: true, autoFitPosition: true, autoFixPosition: true },
+    });
+    const popup = result as ReactElement<{ onVisibleChange(open: boolean): void }>;
+    popup.props.onVisibleChange(false);
+    expect(onVisibleChange).toHaveBeenCalledExactlyOnceWith(false);
+    onVisibleChange.mockClear();
+    const closed = MenuSubmenu({ children, droplist: null, popupVisible: false, onVisibleChange }) as typeof popup;
+    expect(closed.type).toBe(Dropdown);
+    closed.props.onVisibleChange(false);
+    expect(onVisibleChange).not.toHaveBeenCalled();
+  });
+
+  it('does not add a second popup to mobile drill-down or disabled actions', () => {
+    const children = createElement(MenuItem, { children: '角色' });
+    const disabled = createElement(MenuItem, { disabled: true });
+    const props = { children, popupVisible: false, onVisibleChange: vi.fn() };
+    expect(MenuSubmenu(props)).toBe(children);
+    expect(MenuSubmenu({ ...props, children: disabled, droplist: createElement(MenuList) })).toBe(disabled);
+  });
+});
 
 describe('shared action-menu keyboard behavior', () => {
   it('wraps between enabled items in the current menu, including Home and End', () => {

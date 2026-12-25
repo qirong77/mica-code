@@ -2,8 +2,9 @@ import { lazyView } from './lazy-view'
 import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { observeSessionEdges, SessionBlocks } from './SessionBlocks'
 import { createPortal } from 'react-dom'
-import { ArcoAction, Input, resolvePluginIcon } from '@mica-config-ui/web'
+import { ArcoAction, Input, SelectionRail, resolvePluginIcon } from '@mica-config-ui/web'
 import {
+  IconActivity,
   IconArrowBackUp,
   IconCheck,
   IconCopy,
@@ -58,19 +59,16 @@ import {
 } from './session-dnd'
 import { groupRecentRows } from './recent-buckets'
 import {
-  SESSION_FILTER_MODES,
   cwdLabel,
-  filterByCwd,
   ACTIVITY_LABELS,
-  sessionActivityGroups,
-  filterDrafts,
+  sessionFocusView,
   filterSessionsByMachine,
-  filterSessions,
   sessionFilterMode
 } from './session-filter'
 import { orderRecentDrafts } from './recent-drafts'
 import { planSessionReveal } from './session-reveal'
 import { SessionFilterPopover } from './SessionFilterPopover'
+import { SessionTimeRange } from './SessionTimeRange'
 import {
   nestSessions,
   paginateSessionTrees,
@@ -127,11 +125,6 @@ import {
   tokenizeSearchQuery
 } from './session-search'
 
-const QUICK_TIME_RANGES = SESSION_FILTER_MODES.filter((mode) =>
-  ['4h', '12h', '24h', '3d', '7d'].includes(mode.id)
-)
-
-// 会话详情弹窗复用 Stats 页的组件，按需加载——stats 目录的代码不进启动路径。
 const SessionDetailModal = lazyView(
   () => import('./stats/SessionDetailModal'),
   'SessionDetailModal',
@@ -139,7 +132,7 @@ const SessionDetailModal = lazyView(
 )
 
 const rowClassBase =
-  'session-tree-row relative flex min-h-6 cursor-pointer gap-2 rounded-md pr-2 text-sm leading-5'
+  'session-tree-row relative flex min-h-6 cursor-pointer gap-1.5 pr-2 text-sm leading-5'
 
 const rowClass = `${rowClassBase} items-center`
 
@@ -148,7 +141,7 @@ const rowClass = `${rowClassBase} items-center`
 const rowClassTall = `${rowClassBase} items-start py-1`
 
 const groupRowClass =
-  'session-tree-row session-group-row relative flex min-h-6 cursor-pointer items-center gap-2 rounded-md pr-2 text-[12.5px] font-medium leading-5 tracking-wide text-fg-strong'
+  'session-tree-row session-group-row relative flex min-h-6 cursor-pointer items-center gap-1.5 pr-2 text-[12.5px] font-medium leading-5 tracking-wide text-fg-strong'
 
 /**
  * 落点提示不用描边：整行浅底表示「进到这里」（换分区 / 嵌套），行间一条圆角细条表示
@@ -201,23 +194,11 @@ function revealRowSelector(key) {
 /** 正文搜索的防抖：每次按键都往运行时发一趟请求太吵，慢响应还会互相覆盖。 */
 const SESSION_SEARCH_DEBOUNCE_MS = 220
 
-// 侧栏的列栅格：每一行（分区标题 / 分组 / 会话）都是同样的
-// `[操作列 w-4][图标列 w-4][名称]`，行内左右各 8px、列间距 8px（gap-2），
-// 名称因此落在「行左 + 56px」（绝对 64px）。
-// 会话行第一列留空、状态位放进图标列，所以分区标题、分组名、会话标题全在同一个名称列上。
-// **只有容器再套容器（分组套分组）才右移 TREE_STEP**：容器里的会话/草稿与容器同列，
-// 这样一级分组的会话和 Recent 的会话严格对齐，树的缩进档位只有「每层分组」这一种。
-// 改这几列时必须同步 renderSectionHeader 与空状态，否则又会错开一列。
+// 一列放状态或文件图标，折叠箭头跟在名称后。全部 / 时间窗 / 搜索切换时
+// 标题起点不动。只有子分组和子会话再按深度缩进。
 const ROW_PAD = 8
-
-const COLUMN = 16 // w-4
-
-const GAP = 8 // gap-2
-
-// 一层分组恰好右移一整列（列宽 + 列间距）：嵌套分组的箭头正好落在父分组的图标列上。
-const TREE_STEP = COLUMN + GAP
-
-const NAME_OFFSET = ROW_PAD + COLUMN + GAP + COLUMN + GAP
+const TREE_STEP = 16 + 6 // w-4 + gap-1.5
+const NAME_OFFSET = ROW_PAD + TREE_STEP
 
 const rowIndent = (depth) => ROW_PAD + depth * TREE_STEP
 
@@ -226,9 +207,9 @@ const rowIndent = (depth) => ROW_PAD + depth * TREE_STEP
 // 都会点错。半档 + 左侧引导线把「派生关系」和「分组层级」分开画。
 const NEST_STEP = 12
 
-/** 固定宽度的列位：没有内容时也占位，保证各行的名称都在同一列。 */
+/** 同一层级只有一个固定的图标位。有无状态不改变标题宽度。 */
 function Slot({ children }) {
-  return <span className="relative grid w-4 shrink-0 place-items-center">{children}</span>
+  return <span className="session-row-icon relative grid w-4 shrink-0 place-items-center">{children}</span>
 }
 
 /**
@@ -304,10 +285,11 @@ function RenameInput({ value, onCommit, onCancel }) {
 // 会把标题推得参差不齐。会话标记放在行尾、和 subagent 徽标同一枚小圆角底色（而不是塞在
 // 标题后面或行首）：行首 w-4 的状态位是「运行中/未读」一类的即时状态，标题行只留标题。
 function RowTail({ label, labelTitle, relativeTime, badge, badges = [] }) {
+  if (!label && !relativeTime && !badge && !badges.length) return null
   const hidden = hiddenBadgeCount(badges)
   const badgesTitle = badges.map((badge) => badge.label).join(' / ')
   return (
-    <span className="session-row-tail relative flex min-w-4 shrink-0 items-center justify-end gap-1.5">
+    <span className="session-row-tail relative flex shrink-0 items-center justify-end gap-1.5">
       {badges.length > 0 && (
         <span
           className="flex min-w-0 items-center gap-1 overflow-hidden"
@@ -331,13 +313,13 @@ function RowTail({ label, labelTitle, relativeTime, badge, badges = [] }) {
         <span className="shrink-0 rounded bg-overlay px-1.5 text-[10px] text-fg-muted">{badge}</span>
       ) : (
         label && (
-          <span className="max-w-[88px] shrink-[3] truncate text-[11px] text-fg-dim" title={labelTitle}>
+          <span className="session-row-directory max-w-[88px] shrink-[3] truncate text-[11px] text-fg-dim" title={labelTitle}>
             {label}
           </span>
         )
       )}
-      {!badge && (
-        <span className="block shrink-0 text-[11px] tabular-nums text-fg-dim">{relativeTime}</span>
+      {!badge && relativeTime && (
+        <span className="session-row-time block shrink-0 text-[11px] tabular-nums text-fg-dim">{relativeTime}</span>
       )}
     </span>
   )
@@ -373,7 +355,7 @@ function RowLeading({ state, unreadKey, terminal, draft }) {
         ? '正在等你做一个选择'
         : '对话正在运行'
   return (
-    <span className="relative grid w-4 shrink-0 place-items-center">
+    <Slot>
       {icon === 'terminal' ? (
         <span className="text-success chat-terminal-active" title="该会话有终端在运行">
           <IconTerminal2 size={13} stroke={2} />
@@ -408,7 +390,7 @@ function RowLeading({ state, unreadKey, terminal, draft }) {
           title={cornerTitle}
         />
       ) : null}
-    </span>
+    </Slot>
   )
 }
 
@@ -927,7 +909,8 @@ function SessionTreeContent({
   const tokens = useMemo(() => tokenizeSearchQuery(query), [query])
   const searching = tokens.length > 0
   // 搜索与侧栏浏览用同一档时间窗口：搜完回来档位不会变，也不必学两套档位。
-  const searchSinceMs = useMemo(() => sessionTimeSinceMs(filterMode, Date.now()), [filterMode])
+  const [filterNow, setFilterNow] = useState(() => Date.now())
+  const searchSinceMs = sessionTimeSinceMs(filterMode, filterNow)
   const scopeId = sessionSearchScope(searchScope).id
   // 范围 = 标题时不读会话正文：本地字段的匹配在打字那一刻就有了，不必再问运行时。
   const searchContent = scopeId !== 'title'
@@ -952,6 +935,42 @@ function SessionTreeContent({
     [visibleSessions]
   )
 
+  // 侧栏看不见的会话——分组折叠、分区折叠、Recent 的 Show more 分页——由第一个可见的
+  // 祖先代为显示状态。行的状态判定与 renderSessionRow/renderDraftRow 共用同一份回调，
+  // 否则「代显的状态」和「真正被藏起来的行」会分叉。
+  const rowStateOfSession = useCallback(
+    (session) =>
+      liveSessionRowState({
+        notificationState: unread[openBySession[session.id]],
+        interrupted: session.interrupted,
+        remoteRunning: session.remoteRunning,
+        awaiting: session.awaiting,
+        // 子代理派生子会话跑完不亮未读，只保留运行中与报错（见 session-state.js）。
+        subagent: isSubagentSession(session)
+      }),
+    [openBySession, unread]
+  )
+  const rowStateOfDraft = useCallback(
+    (node) => liveSessionRowState({ notificationState: unread[node.id] }),
+    [unread]
+  )
+
+  const { groups: activityGroups, tasks, taskDrafts, taskIds, history, historyDrafts } = useMemo(
+    () => sessionFocusView({
+      sessions: visibleSessions,
+      drafts: draftTabs,
+      cwd: cwdFilter,
+      mode: filterMode,
+      now: filterNow,
+      sessionState: rowStateOfSession,
+      draftState: rowStateOfDraft
+    }),
+    [visibleSessions, draftTabs, cwdFilter, filterMode, filterNow, rowStateOfSession, rowStateOfDraft]
+  )
+  const activeGroup = activityGroups[activityFilter]
+  const taskCount = tasks.length + taskDrafts.length
+
+  // 归属和拖放基于完整树；任务仅从展示列表中提到顶部，结束后仍在原来的分组。
   const roots = useMemo(() => sessionRoots(visibleSessions), [visibleSessions])
   const effectiveSectionOf = useCallback(
     (sessionId) => inheritedSessionSection(sessionId, roots, { pins, projects }),
@@ -969,19 +988,21 @@ function SessionTreeContent({
     [sessions, effectiveSectionOf, pins, sortOrder.pinned]
   )
   const pinned = useMemo(
-    () => filterSessionsByMachine(pinnedAll, machineFilter, localMachineId),
-    [localMachineId, machineFilter, pinnedAll]
+    () => filterSessionsByMachine(pinnedAll, machineFilter, localMachineId).filter((row) => !taskIds.has(row.id)),
+    [localMachineId, machineFilter, pinnedAll, taskIds]
   )
   const recentCandidates = useMemo(
     () =>
-      visibleSessions
+      history
         .filter((session) => effectiveSectionOf(session.id).section === 'recent')
         .sort(byUpdatedDesc),
-    [visibleSessions, effectiveSectionOf]
+    [history, effectiveSectionOf]
   )
+  // 父会话提到「当前任务」后，留下的子会话仍需作为可见的根参与分页。
+  const recentRoots = useMemo(() => sessionRoots(recentCandidates), [recentCandidates])
   const recentPage = useMemo(
-    () => paginateSessionTrees(recentCandidates, roots, recentLimit),
-    [recentCandidates, roots, recentLimit]
+    () => paginateSessionTrees(recentCandidates, recentRoots, recentLimit),
+    [recentCandidates, recentRoots, recentLimit]
   )
   const recentList = recentPage.items
   const recentOverflow = recentPage.remainingRoots
@@ -1050,6 +1071,12 @@ function SessionTreeContent({
       return
     }
     pendingRevealRef.current = null
+    if (taskIds.has(request.sessionId) || taskDrafts.some((node) => node.id === request.nodeId)) {
+      if (collapsedSections.tasks) setCollapsedSections((prev) => ({ ...prev, tasks: false }))
+      const key = request.sessionId ? `s:${request.sessionId}` : `d:${request.nodeId}`
+      setReveal({ key, nonce: revealTick })
+      return
+    }
     const plan = planSessionReveal({
       sessionId: request.sessionId || null,
       nodeId: request.nodeId || null,
@@ -1061,6 +1088,7 @@ function SessionTreeContent({
       collapsedGroups,
       collapsedChildren: collapsedChildIds,
       recentCandidates,
+      recentRoots,
       recentLimit
     })
     if (!plan) return
@@ -1098,7 +1126,10 @@ function SessionTreeContent({
     pins,
     projects,
     recentCandidates,
+    recentRoots,
     recentLimit,
+    taskIds,
+    taskDrafts,
     revealTick,
     searching,
     sessions,
@@ -1140,7 +1171,7 @@ function SessionTreeContent({
     return () => clearTimeout(timer)
   }, [reveal])
 
-  const groupSessions = useMemo(() => {
+  const allGroupSessions = useMemo(() => {
     const map = new Map()
     for (const session of visibleSessions) {
       const { section, groupId } = effectiveSectionOf(session.id)
@@ -1153,6 +1184,15 @@ function SessionTreeContent({
     }
     return map
   }, [visibleSessions, effectiveSectionOf, sortOrder])
+
+  const groupSessions = useMemo(() => {
+    if (!taskIds.size) return allGroupSessions
+    const visible = new Map()
+    for (const [id, rows] of allGroupSessions) {
+      visible.set(id, rows.filter((row) => !taskIds.has(row.id)))
+    }
+    return visible
+  }, [allGroupSessions, taskIds])
 
   /** 分组里的渲染顺序（带派生嵌套）。归属与折叠状态仍来自上面那份平铺列表。 */
   const groupRows = useMemo(() => {
@@ -1170,7 +1210,7 @@ function SessionTreeContent({
   const { rootDrafts, draftsByGroup } = useMemo(() => {
     const root = []
     const byGroup = new Map()
-    for (const node of draftTabs) {
+    for (const node of historyDrafts) {
       const groupId = draftGroups?.[node.id]
       if (groupId && groupIds.has(groupId)) {
         if (!byGroup.has(groupId)) byGroup.set(groupId, [])
@@ -1180,7 +1220,7 @@ function SessionTreeContent({
       }
     }
     return { rootDrafts: root, draftsByGroup: byGroup }
-  }, [draftGroups, draftTabs, groupIds])
+  }, [draftGroups, historyDrafts, groupIds])
 
   // 每个分组子树的摘要（条数 / 最近活动时间）。收起的分组只剩那一行，靠它说清
   // 「里面有多少条、最近什么时候动过」，不必展开才知道。
@@ -1218,26 +1258,6 @@ function SessionTreeContent({
   const toggleSection = (name) => setCollapsedSections((prev) => ({ ...prev, [name]: !prev[name] }))
   const toggleGroupOpen = (groupId) =>
     setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }))
-
-  // 侧栏看不见的会话——分组折叠、分区折叠、Recent 的 Show more 分页——由第一个可见的
-  // 祖先代为显示状态。行的状态判定与 renderSessionRow/renderDraftRow 共用同一份回调，
-  // 否则「代显的状态」和「真正被藏起来的行」会分叉。
-  const rowStateOfSession = useCallback(
-    (session) =>
-      liveSessionRowState({
-        notificationState: unread[openBySession[session.id]],
-        interrupted: session.interrupted,
-        remoteRunning: session.remoteRunning,
-        awaiting: session.awaiting,
-        // 子代理派生子会话跑完不亮未读，只保留运行中与报错（见 session-state.js）。
-        subagent: isSubagentSession(session)
-      }),
-    [openBySession, unread]
-  )
-  const rowStateOfDraft = useCallback(
-    (node) => liveSessionRowState({ notificationState: unread[node.id] }),
-    [unread]
-  )
 
   /** 分组子树（含后代分组）的合并状态；展开的分组不代显，子行自己会显示。 */
   const hiddenGroupStates = useMemo(
@@ -1327,35 +1347,20 @@ function SessionTreeContent({
     if (!suspended) return observeSessionEdges(treeScrollRef.current)
   }, [suspended, searching, filtering])
   // 只有真的在筛才挂这个计时器，筛选项清空即停。
-  const [filterNow, setFilterNow] = useState(() => Date.now())
   useEffect(() => {
-    if (!filtering) return undefined
+    if (filterMode === 'all') return undefined
     // 打开漏斗、换档位都立刻对齐一次，不必等第一个一分钟。
     setFilterNow(Date.now())
     const timer = setInterval(() => setFilterNow(Date.now()), FILTER_NOW_TICK_MS)
     return () => clearInterval(timer)
-  }, [filtering, filterMode])
-  const candidates = useMemo(
-    () => filterByCwd(filterSessions(visibleSessions, filterMode, { now: filterNow }), cwdFilter),
-    [cwdFilter, filterMode, filterNow, visibleSessions]
-  )
-  const activityGroups = useMemo(
-    () => sessionActivityGroups(candidates, filterByCwd(draftTabs, cwdFilter), rowStateOfSession, rowStateOfDraft),
-    [candidates, draftTabs, cwdFilter, rowStateOfSession, rowStateOfDraft]
-  )
-  const activeGroup = activityGroups[activityFilter]
+  }, [filterMode])
   const filterCandidates = useMemo(
-    () => filtering ? [...(activeGroup?.sessions ?? candidates)].sort(byUpdatedDesc) : [],
-    [activeGroup, candidates, filtering]
+    () => filtering ? [...(activeGroup?.sessions ?? history)].sort(byUpdatedDesc) : [],
+    [activeGroup, filtering, history]
   )
-  // 新对话（还没落盘的草稿）没有时间戳，进不了 filterSessions，但它们是「刚刚开的」，
-  // 和 Recent 一样排在这一屏最前面——否则刚点完「新对话」一切档位就找不到它了。
   const filterDraftRows = useMemo(
-    () =>
-      filtering
-        ? orderRecentDrafts(activeGroup?.drafts ?? filterByCwd(filterDrafts(draftTabs, filterMode), cwdFilter))
-        : [],
-    [activeGroup, cwdFilter, filtering, filterMode, draftTabs]
+    () => orderRecentDrafts(activeGroup?.drafts ?? historyDrafts),
+    [activeGroup, historyDrafts]
   )
   const filterRoots = useMemo(() => sessionRoots(filterCandidates), [filterCandidates])
   const filterPage = useMemo(
@@ -1376,6 +1381,8 @@ function SessionTreeContent({
   )
 
   const chooseFilter = (id) => {
+    setActivityFilter('')
+    treeScrollRef.current?.scrollTo({ top: 0 })
     updateTreeState({
       filterMode: sessionFilterMode(id).id,
       filterLimit: SESSION_TREE_FILTER_PREVIEW_LIMIT
@@ -1895,7 +1902,7 @@ function SessionTreeContent({
         return
       }
       const items =
-        (section === 'project' ? groupSessions.get(groupId) : sectionItems[section]) || []
+        (section === 'project' ? allGroupSessions.get(groupId) : sectionItems[section]) || []
       applyDrop(source, {
         section,
         targetId,
@@ -1911,7 +1918,7 @@ function SessionTreeContent({
 
   /**
    * 一行会话。`nesting` 来自 `nestSessions`：子会话（subagent 派生或普通嵌套）多缩进一层；
-   * 父会话在有子会话时第一列变成折叠箭头，收起后状态由父行代显（与分组同一套规则）。
+   * 父会话在名称后显示折叠箭头，收起后状态由父行代显（与分组同一套规则）。
    */
   const renderSessionRow = (
     session,
@@ -1919,10 +1926,12 @@ function SessionTreeContent({
     section,
     groupId = null,
     nesting = null,
-    filtered = false
+    filtered = false,
+    inTasks = false
   ) => {
     const nodeId = openBySession[session.id]
-    const active = !!nodeId && activeSessionId === session.id
+    // 右侧笔记覆盖会话但不卸载它。选中态只应指向当前可见内容。
+    const active = !activeDocumentId && !!nodeId && activeSessionId === session.id
     const ownState = rowStateOfSession(session)
     const state = nesting?.collapsed
       ? mergeRowStates([ownState, ...nesting.hidden.map(rowStateOfSession)])
@@ -1966,6 +1975,7 @@ function SessionTreeContent({
           aria-selected={active}
           aria-expanded={canCollapse ? !childCollapsed : undefined}
           data-reveal-key={`s:${session.id}`}
+          data-session-status={ownState || undefined}
           className={`${rowClass} ${
             isOver && isIntoDrop(over)
               ? dropIntoClass
@@ -2000,8 +2010,8 @@ function SessionTreeContent({
                 }
           }
           onDragEnd={filtered ? undefined : clearDrag}
-          onDragOver={filtered ? undefined : hoverRow(section, session.id, groupId)}
-          onDrop={filtered ? undefined : dropRow(section, session.id, groupId)}
+          onDragOver={filtered || inTasks ? undefined : hoverRow(section, session.id, groupId)}
+          onDrop={filtered || inTasks ? undefined : dropRow(section, session.id, groupId)}
           // 用户已经点中这一行，不需要再触发一次「露出来」的滚动 / 闪烁。
           onClick={() => onOpenSession(session, { reveal: false })}
           onDoubleClick={() => setEditing({ kind: 'session', id: session.id })}
@@ -2022,38 +2032,6 @@ function SessionTreeContent({
               style={{ left: rowIndent(indent) + (childDepth - 1) * NEST_STEP + NEST_STEP / 2 }}
             />
           )}
-          {canCollapse ? (
-            <Slot>
-              <button
-                type="button"
-                className="grid h-4 w-4 place-items-center rounded text-fg-muted hover:bg-overlay-strong hover:text-fg-strong"
-                onDoubleClick={(event) => event.stopPropagation()}
-                title={
-                  childCollapsed
-                    ? `展开 ${nesting.childCount} 个子会话`
-                    : `收起 ${nesting.childCount} 个子会话`
-                }
-                onClick={(event) => {
-                  // 这一列是行内动作：折叠不能顺带把会话打开。
-                  event.stopPropagation()
-                  setCollapsedChildIds((prev) => {
-                    const next = new Set(prev)
-                    if (next.has(session.id)) next.delete(session.id)
-                    else next.add(session.id)
-                    return [...next]
-                  })
-                }}
-              >
-                <IconChevronRight
-                  size={12}
-                  stroke={2}
-                  className={`transition-transform ${childCollapsed ? '' : 'rotate-90'}`}
-                />
-              </button>
-            </Slot>
-          ) : (
-            <Slot />
-          )}
           <RowLeading
             state={state}
             unreadKey={unreadState?.lastEventAt ?? 'running'}
@@ -2072,21 +2050,48 @@ function SessionTreeContent({
             />
           ) : (
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              {/* 平铺的筛选结果里没有 Pinned 分区，置顶会话靠这枚图钉说明自己的身份；
-                  分区视图里它本来就在 Pinned 下面，不再重复画。 */}
-              {filtered && !!pins[session.id] && (
+              <span className="min-w-0 truncate">{session.title || session.id}</span>
+              {(filtered || inTasks) && !!pins[session.id] && (
                 <span className="shrink-0 text-fg-dim" title="已置顶">
                   <IconPin size={12} stroke={2} />
                 </span>
               )}
-              <span className="min-w-0 truncate">{session.title || session.id}</span>
+              {canCollapse && (
+                <button
+                  type="button"
+                  className="grid size-5 shrink-0 place-items-center rounded text-fg-muted hover:bg-overlay-strong hover:text-fg-strong"
+                  aria-expanded={!childCollapsed}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  title={
+                    childCollapsed
+                      ? `展开 ${nesting.childCount} 个子会话`
+                      : `收起 ${nesting.childCount} 个子会话`
+                  }
+                  onClick={(event) => {
+                    // 折叠不能顺带打开或重命名会话。
+                    event.stopPropagation()
+                    setCollapsedChildIds((prev) => {
+                      const next = new Set(prev)
+                      if (next.has(session.id)) next.delete(session.id)
+                      else next.add(session.id)
+                      return [...next]
+                    })
+                  }}
+                >
+                  <IconChevronRight
+                    size={12}
+                    stroke={2}
+                    className={`transition-transform ${childCollapsed ? '' : 'rotate-90'}`}
+                  />
+                </button>
+              )}
             </span>
           )}
           <RowTail
             badge={derivedBadge}
             label={cwdLabel}
             labelTitle={session.cwd}
-            relativeTime={relativeTime}
+            relativeTime={ownState === 'awaiting' ? '待回复' : relativeTime}
             badges={annotationBadges(annotations, session.id)}
           />
         </div>
@@ -2096,7 +2101,7 @@ function SessionTreeContent({
 
   /** 草稿行：还没绑定真实会话的新对话，只有名称与状态位。 */
   const renderDraftRow = (node, indent = 0, groupId = null, filtered = false) => {
-    const active = node.id === activeSessionId || node.id === selectedId
+    const active = !activeDocumentId && (node.id === activeSessionId || node.id === selectedId)
     const state = rowStateOfDraft(node)
     const editingThis = editing?.kind === 'draft' && editing.id === node.id
     const dropSection = groupId ? 'project' : 'recent'
@@ -2134,7 +2139,6 @@ function SessionTreeContent({
           onContextMenu={(event) => openMenu(event, { draft: node, items })}
         >
           {isOver && <DropBar position={over.position} />}
-          <Slot />
           <RowLeading
             state={state}
             unreadKey={unread[node.id]?.lastEventAt ?? 'running'}
@@ -2155,7 +2159,6 @@ function SessionTreeContent({
               <span className="min-w-0 truncate">{node.text}</span>
             </span>
           )}
-          <RowTail label="" labelTitle="" relativeTime="" />
         </div>
       </li>
     )
@@ -2164,9 +2167,7 @@ function SessionTreeContent({
   /**
    * 文本文件行：`$MICA_HOME/documents/` 里的一份真实文件，点击在右侧编辑器里打开。
    *
-   * 与草稿行走同一套列栅格和行样式——用户要的是「看起来和普通的会话一样」：同样的
-   * 缩进、同样的名称列、行尾同样是最近改动时间。第一列（状态位）留空、第二列放文件
-   * 图标，名称因此仍然落在 `NAME_OFFSET` 那条线上。
+   * 文件图标复用会话的状态位，文件名和修改时间与会话标题、时间对齐。
    */
   const renderDocumentRow = (doc, indent = 0) => {
     const editingThis = editing?.kind === 'document' && editing.id === doc.id
@@ -2206,7 +2207,6 @@ function SessionTreeContent({
           onContextMenu={(event) => openMenu(event, { document: doc, items })}
         >
           {isOver && <DropBar position={over.position} />}
-          <Slot />
           <Slot>
             <IconFileText size={14} stroke={1.75} className="shrink-0 text-fg-muted" />
           </Slot>
@@ -2244,7 +2244,7 @@ function SessionTreeContent({
       editing?.kind === (session ? 'session' : 'draft') &&
       editing.id === (session?.id || item.draft.id)
     const tabId = session ? openBySession[session.id] : item.id
-    const active = session ? !!tabId && activeSessionId === session.id : item.id === activeSessionId
+    const active = !activeDocumentId && (session ? !!tabId && activeSessionId === session.id : item.id === activeSessionId)
     const state = session ? rowStateOfSession(session) : rowStateOfDraft(item.draft)
     const snippet = item.snippet
     const cwdLine = !snippet && item.cwdRanges.length ? item.cwd : null
@@ -2282,7 +2282,6 @@ function SessionTreeContent({
           onContextMenu={openMenuHere}
           {...longPressHandlers(openMenuHere)}
         >
-          <Slot />
           <RowLeading
             state={state}
             unreadKey={unread[tabId]?.lastEventAt ?? 'running'}
@@ -2421,24 +2420,6 @@ function SessionTreeContent({
         >
           {isOver && <DropBar position={over.position} />}
           <Slot>
-            <button
-              type="button"
-              aria-label={open ? `折叠 ${group.name}` : `展开 ${group.name}`}
-              aria-expanded={open}
-              className="grid size-4 place-items-center rounded text-fg-dim hover:text-fg-max"
-              // 冒泡到分组行会再触发一次 toggleOpen，两次抵消等于点了没反应
-              onClick={(event) => {
-                event.stopPropagation()
-                toggleOpen()
-              }}
-            >
-              <IconChevronRight
-                size={13}
-                className={`transition-transform ${open ? 'rotate-90' : ''}`}
-              />
-            </button>
-          </Slot>
-          <Slot>
             <span className="text-fg-muted" title="分组">
               {open ? <IconFolderOpen size={14} /> : <IconFolder size={14} />}
             </span>
@@ -2455,7 +2436,25 @@ function SessionTreeContent({
               onCancel={() => setEditing(null)}
             />
           ) : (
-            <span className="min-w-0 flex-1 truncate">{group.name}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="truncate">{group.name}</span>
+              <button
+                type="button"
+                aria-label={open ? `折叠 ${group.name}` : `展开 ${group.name}`}
+                aria-expanded={open}
+                className="grid size-5 shrink-0 place-items-center rounded text-fg-dim hover:text-fg-max"
+                // 冒泡到分组行会再触发一次 toggleOpen，两次抵消等于点了没反应
+                onClick={(event) => {
+                  event.stopPropagation()
+                  toggleOpen()
+                }}
+              >
+                <IconChevronRight
+                  size={13}
+                  className={`transition-transform ${open ? 'rotate-90' : ''}`}
+                />
+              </button>
+            </span>
           )}
           {/* 分组操作浮在行尾：它要是占位，右侧的时间就会被挤得比下面
               会话行的时间靠左；悬浮时让摘要淡出、按钮出现在同一块地方。 */}
@@ -2520,7 +2519,7 @@ function SessionTreeContent({
       !!source && (accepts ? accepts(source) : source.kind !== 'group')
     return (
       <div
-        className={`session-tree-section relative mt-1 flex h-6 items-center gap-1 rounded-md pr-1 ${
+        className={`session-tree-section relative mt-1 flex h-6 items-center gap-1 pr-1 ${
           isOverHeader ? dropIntoClass : ''
         }`}
         style={{ paddingLeft: rowIndent(0) }}
@@ -2549,24 +2548,22 @@ function SessionTreeContent({
       >
         <button
           type="button"
-          className="session-section-toggle flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-[13px] font-medium text-fg-dim"
+          className="session-section-toggle flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-[13px] font-medium text-fg-dim"
           // sectionOpen 返回的是查询串或布尔值，aria 只接受 "true"/"false"
           aria-expanded={!!sectionOpen(name)}
           onClick={() => toggleSection(name)}
         >
           <Slot>
-            <IconChevronRight
-              size={14}
-              className={`transition-transform ${sectionOpen(name) ? 'rotate-90' : ''}`}
-            />
-          </Slot>
-          <Slot>
             <Icon size={14} />
             <RowBadge state={hiddenState} scope={label} />
           </Slot>
-          <span className="flex-1 truncate" title={metaTitle}>
+          <span className="truncate" title={metaTitle}>
             {label}
           </span>
+          <IconChevronRight
+            size={12}
+            className={`shrink-0 transition-transform ${sectionOpen(name) ? 'rotate-90' : ''}`}
+          />
         </button>
         {onAdd && (
           <ArcoAction
@@ -2589,6 +2586,27 @@ function SessionTreeContent({
     )
   }
 
+  // 时间栏上下文不改变任务区的挂载位置。搜索、单状态筛选有自己的结果列表。
+  const taskSection = !searching && !activeGroup && taskCount > 0 && (
+    <section className="session-focus-tasks" aria-label="当前任务">
+      {renderSectionHeader('tasks', '当前任务', IconActivity, {
+        meta: { count: taskCount },
+        hiddenState: sectionOpen('tasks') ? null : mergeRowStates([
+          ...tasks.map(rowStateOfSession), ...taskDrafts.map(rowStateOfDraft)
+        ])
+      })}
+      <Collapse open={sectionOpen('tasks')}>
+        <ul role="tree" aria-label="等待与运行中的会话，不限时间" className="flex flex-col gap-px">
+          {tasks.map((session) => {
+            const { section, groupId } = effectiveSectionOf(session.id)
+            return renderSessionRow(session, 0, section, groupId, null, filtering, true)
+          })}
+          {taskDrafts.map((node) => renderDraftRow(node, 0, draftGroups?.[node.id], filtering))}
+        </ul>
+      </Collapse>
+    </section>
+  )
+
   const blockProps = {
     mobile,
     scrollRef: treeScrollRef,
@@ -2598,8 +2616,8 @@ function SessionTreeContent({
     block.kind === 'label' ? (
       <li
         key={`bucket-${block.bucket}`}
-        className="mt-1 flex h-5 items-center text-[11px] font-medium tracking-wide text-fg-dim"
-        style={{ paddingLeft: rowIndent(0) }}
+        className="session-tree-bucket mt-1 flex h-5 items-center text-[11px] font-medium tracking-wide text-fg-dim"
+        style={{ paddingLeft: NAME_OFFSET }}
       >
         {block.label}
       </li>
@@ -2625,20 +2643,22 @@ function SessionTreeContent({
         >
           {/* 搜索框钉在滚动容器顶部：会话一多就要往下滚，搜索框跟着滚出去的话，想搜索
             还得先滚回顶部。`-mx-2 px-2` 让底色铺满整条，滚过去的内容不会从两侧透出来。 */}
-          <div className="session-tree-toolbar sticky top-0 z-10 -mx-2 mb-1.5 bg-panel px-2 pt-0.5 pb-1.5">
-            <div className="flex h-7 items-center gap-1.5">
+          <div className="session-tree-toolbar sticky top-0 z-10 -mx-2 bg-panel px-2 pt-0.5 pb-1">
+            <div className="session-search-bar">
               <Input
                 ref={(instance) => {
                   searchInputRef.current = instance?.dom ?? null
                 }}
                 value={query}
-                placeholder="搜索会话（⌘K）"
+                placeholder="搜索会话"
                 aria-label="搜索会话"
                 spellCheck={false}
                 className="min-w-0 flex-1"
                 height={28}
-                style={{ fontSize: 13 }}
-                prefix={<IconSearch size={13} />}
+                prefix={<IconSearch size={14} />}
+                suffix={!query && !mobile ? (
+                  <kbd className="session-search-shortcut">{globalThis.window?.mica?.platform === 'darwin' ? '⌘K' : 'Ctrl K'}</kbd>
+                ) : null}
                 onChange={(value) => {
                   if (value.trim()) setActivityFilter('')
                   updateTreeState({ query: value })
@@ -2700,22 +2720,22 @@ function SessionTreeContent({
                 onReset={clearFilters}
               />
             </div>
-            <div className="session-filter-time-tags" role="group" aria-label="时间范围">
-              {QUICK_TIME_RANGES.map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  className="session-filter-time-tag"
-                  aria-pressed={filterMode === mode.id}
-                  title={`最近 ${mode.label}内更新过的会话，再次点击取消筛选`}
-                  onClick={() => chooseFilter(filterMode === mode.id ? 'all' : mode.id)}
-                >
-                  {mode.label}
-                </button>
-              ))}
-            </div>
+            {(cwdFilter || machineFilter !== 'all') && (
+              <div className="session-scope-summary">
+                {machineFilter !== 'all' && (
+                  <button type="button" title="清除机器筛选" onClick={() => updateTreeState({ machineFilter: 'all' })}>
+                    <span className="truncate">{selectedMachine?.name || '指定机器'}</span><IconX size={12} />
+                  </button>
+                )}
+                {cwdFilter && (
+                  <button type="button" title={`清除项目筛选：${cwdFilter}`} onClick={() => updateTreeState({ cwdFilter: '' })}>
+                    <span className="truncate">{cwdLabel(cwdFilter)}</span><IconX size={12} />
+                  </button>
+                )}
+              </div>
+            )}
             {!searching && (
-              <div className="session-activity-filters" role="group" aria-label="Filter sessions by status" data-tab-default="allow">
+              <div className="session-activity-filters" role="group" aria-label="按状态筛选会话" data-tab-default="allow">
                 {Object.entries(activityGroups).map(([key, group]) => {
                   const count = group.sessions.length + group.drafts.length
                   const selected = key === activityFilter
@@ -2726,7 +2746,7 @@ function SessionTreeContent({
                       type="button"
                       aria-pressed={selected}
                       data-status={key}
-                      title={selected ? 'Clear status filter' : `Show only ${ACTIVITY_LABELS[key].toLowerCase()} sessions`}
+                      title={selected ? '取消状态筛选' : `只看${ACTIVITY_LABELS[key]}的会话${key === 'awaiting' || key === 'running' ? '（不限时间）' : ''}`}
                       onClick={() => {
                         setActivityFilter(selected ? '' : key)
                         treeScrollRef.current?.scrollTo({ top: 0 })
@@ -2738,10 +2758,10 @@ function SessionTreeContent({
                 })}
               </div>
             )}
+            <SessionTimeRange value={filterMode} onChange={chooseFilter} />
             {searching && (
               <div role="group" aria-label="搜索匹配范围" className="session-search-scope">
                 <div className="session-search-scope-track">
-                  <span className="session-search-scope-label">范围</span>
                   {SESSION_SEARCH_SCOPES.map((scope) => (
                     <button
                       key={scope.id}
@@ -2754,6 +2774,7 @@ function SessionTreeContent({
                       {scope.label}
                     </button>
                   ))}
+                  <SelectionRail value={scopeId} inset={6} />
                 </div>
                 <span className="session-search-scope-count" title={searchCountTitle}>
                   {searchCountLabel}
@@ -2803,10 +2824,9 @@ function SessionTreeContent({
               )}
             </div>
           ) : filtering ? (
-            // 筛选生效：整份列表平铺。分区与分组在这一屏里没有意义——用户问的是
-            // 「最近在动的都有哪些」，不是「它们各自归在哪儿」。
             <div className="flex flex-col gap-px">
-              <ul role="tree" className="flex flex-col gap-px">
+              {taskSection}
+              <ul role="tree" aria-label={ACTIVITY_LABELS[activityFilter] || '最近会话'} className="flex flex-col gap-px">
                 {/* 新对话（草稿）排在最前，和 Recent 里同一套规则：它们没有时间戳，
                   但「刚刚开的」本来就该在每个窗口里都算一条。 */}
                 {filterDraftRows.map((node) => renderDraftRow(node, 0, null, true))}
@@ -2820,7 +2840,7 @@ function SessionTreeContent({
                       className="py-1 pr-2 text-xs text-fg-dim"
                       style={{ paddingLeft: NAME_OFFSET }}
                     >
-                      没有符合条件的会话。
+                      {!activeGroup && taskCount ? '这个时间段暂无其他会话。' : '没有符合条件的会话。'}
                       <button
                         type="button"
                         className="ml-1 text-fg-soft underline-offset-2 hover:text-fg-max hover:underline"
@@ -2843,19 +2863,19 @@ function SessionTreeContent({
                     }))
                   }
                 >
-                  <Slot />
                   <Slot>
                     <IconDots size={14} />
                     <RowBadge state={filterOverflowState} scope="筛选结果" />
                   </Slot>
                   <span className="min-w-0 flex-1 truncate text-left text-[13px]">
-                    Show {filterPageSize} more
+                    再显示 {filterPageSize} 条
                   </span>
                 </button>
               )}
             </div>
           ) : (
             <div className="flex flex-col gap-px">
+              {taskSection}
               <section>
                 {renderSectionHeader('pinned', 'Pinned', IconPin, {
                   dropSection: 'pinned',
@@ -2874,7 +2894,7 @@ function SessionTreeContent({
                       className="py-1 pr-2 text-xs text-fg-dim"
                       style={{ paddingLeft: NAME_OFFSET }}
                     >
-                      暂无置顶会话。
+                      {tasks.some((row) => pins[row.id]) ? '置顶会话已在当前任务中显示。' : '暂无置顶会话。'}
                     </p>
                   ))}
               </section>
@@ -2943,13 +2963,12 @@ function SessionTreeContent({
                             }))
                           }
                         >
-                          <Slot />
                           <Slot>
                             <IconDots size={14} />
                             <RowBadge state={hiddenStates.recentOverflow} scope="Recent" />
                           </Slot>
                           <span className="min-w-0 flex-1 truncate text-left text-[13px]">
-                            Show {recentPageSize} more
+                            再显示 {recentPageSize} 条
                           </span>
                         </button>
                       )}

@@ -211,7 +211,7 @@ describe('composer presentation', () => {
   test('search input and both search actions use the same 28px height', () => {
     const source = read('./SessionTree.jsx')
     const toolbar = source.slice(
-      source.indexOf('<div className="flex h-7 items-center gap-1.5">'),
+      source.indexOf('<div className="session-search-bar">'),
       source.indexOf('{searching && (')
     )
     // 漏斗搬进了 `SessionFilterPopover`，但和搜索框、清除按钮仍得是同一条 28px 基准。

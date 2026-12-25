@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import ArcoAlert from '@arco-design/web-react/es/Alert';
 import ArcoButton from '@arco-design/web-react/es/Button';
@@ -9,6 +9,8 @@ import Radio from '@arco-design/web-react/es/Radio';
 import ArcoSwitch from '@arco-design/web-react/es/Switch';
 import ArcoTag from '@arco-design/web-react/es/Tag';
 import { appIcons } from '../icons.js';
+import { SETTINGS_LABELS } from '../labels.js';
+import { ArcoAction, ArcoPopover } from './ArcoSettings.js';
 import '../arco-settings.css';
 
 type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'onMouseDown' | 'children'> & {
@@ -373,7 +375,7 @@ type SettingRowProps = {
   label: ReactNode;
   /** 必填字段：标签前画 Arco Form 的红色星号，语义由校验错误文案承担，星号只是视觉标记。 */
   required?: boolean;
-  /** 控件下方的补充说明，只在真的能解释「填什么」时用。 */
+  /** 纯文字用说明按钮；链接、操作提示等节点保留在控件下方。 */
   hint?: ReactNode;
   /** 给控件一个 id，标签才能点进输入框。 */
   htmlFor?: string;
@@ -383,15 +385,38 @@ type SettingRowProps = {
   children: ReactNode;
 };
 
-/**
- * 一行设置：Arco Form 横排——标签列右对齐、控件在右，说明（extra）与报错（message）
- * 都跟在控件下方 12px。宽字段与弹窗内用竖排（见 styles.css `.is-wide` /
- * `.dialog-form`）：标签回左边压在控件上面，和 Arco 的 vertical 布局一致。
- *
- * 说明默认放在控件下方而不是标签下方：标签列只有 150px 宽，一句说明在那里会折成三行，
- * 行高被撑开、标签也失去对齐；放到控件下方就能用整行宽度，读起来是「这个输入框的注解」。
- * 例外是上下排的宽字段：控件本身很高，说明跟到控件下面要滚过去才看得到，所以留在标签下。
- */
+/** 与标签并列，不把按钮放进 label，避免点说明时也切换开关。 */
+function FieldHelp({ name, text }: { name: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const InfoIcon = appIcons.info;
+  return (
+    <>
+      <ArcoPopover
+        position="top"
+        trigger={['hover', 'focus', 'click']}
+        popupVisible={open}
+        onVisibleChange={setOpen}
+        triggerProps={{ clickToClose: false, containerScrollToClose: true, boundaryDistance: { left: 12, top: 8 } }}
+        style={{ maxWidth: 'min(320px, calc(100vw - 24px))' }}
+        content={<span className="setting-help-text">{text}</span>}
+      >
+        <ArcoAction
+          iconOnly
+          className="setting-help"
+          aria-label={SETTINGS_LABELS.fieldHelp(name)}
+          aria-expanded={open}
+          aria-describedby={id}
+        >
+          <InfoIcon size={14} aria-hidden="true" />
+        </ArcoAction>
+      </ArcoPopover>
+      <span id={id} hidden>{text}</span>
+    </>
+  );
+}
+
+/** 默认左名右值。显式 wide 或容器过窄时上下排，报错始终紧跟控件。 */
 export function SettingRow({
   label,
   required = false,
@@ -403,6 +428,7 @@ export function SettingRow({
   settingId,
 }: SettingRowProps) {
   const LabelTag = htmlFor ? 'label' : 'span';
+  const help = typeof hint === 'string' ? hint.trim() : '';
   return (
     <div
       className={`setting-row${wide ? ' is-wide' : ''}`}
@@ -418,12 +444,11 @@ export function SettingRow({
           ) : null}
           {label}
         </LabelTag>
-        {/* 上下排时说明跟标签在一起：放到控件下方就跑到高控件后面去了，看不到。 */}
-        {wide && hint ? <span className="setting-row-hint">{hint}</span> : null}
+        {help ? <FieldHelp name={typeof label === 'string' ? label : '字段'} text={help} /> : null}
       </div>
       <div className="setting-row-control">
         {children}
-        {!wide && hint ? <span className="setting-row-hint">{hint}</span> : null}
+        {typeof hint !== 'string' && hint ? <span className="setting-row-hint">{hint}</span> : null}
         {error ? <span className="setting-row-error">{error}</span> : null}
       </div>
     </div>

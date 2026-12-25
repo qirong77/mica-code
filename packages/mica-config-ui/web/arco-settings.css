@@ -5,6 +5,7 @@
 @import '@arco-design/web-react/es/Radio/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Select/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Cascader/style/index.css' layer(mica-arco);
+@import '@arco-design/web-react/es/Dropdown/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Trigger/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Tooltip/style/index.css' layer(mica-arco);
 @import '@arco-design/web-react/es/Popover/style/index.css' layer(mica-arco);
@@ -78,6 +79,12 @@ body.mica-arco-theme {
 /* Arco 2.66 exposes base tokens only with normalize; keep the required tokens without that reset. */
 body.mica-arco-theme,
 .mica-config-ui {
+  /* 桌面、设置页和挂在 body 的选择器共用，不改变标准表单的 small 字号。 */
+  --mica-ui-compact: 13px;
+  --mica-menu-row-height: 28px;
+  --mica-menu-icon-size: 16px;
+  --mica-ui-search: var(--mica-ui-compact);
+  --mica-arco-placeholder: color-mix(in srgb, var(--mica-arco-text) var(--mica-hint-ink, 85%), var(--mica-arco-bg));
   --color-white: #fff;
   --color-black: #000;
   --color-bg-white: #fff;
@@ -226,8 +233,7 @@ html[data-appearance='light'] body.mica-arco-theme {
   --mica-arco-accent-contrast: #fff;
 }
 
-/* A readable placeholder is not a disabled value. Keep the brand/link blue,
-   but deepen solid button fills so small white labels remain readable. */
+/* Keep secondary labels legible and distinct from disabled values. */
 html[data-appearance='light'] :is(body.mica-arco-theme, .mica-config-ui) {
   /* Arco Tooltip uses white text; on light themes its surface needs to be dark. */
   --color-tooltip-bg: var(--mica-arco-text);
@@ -235,6 +241,34 @@ html[data-appearance='light'] :is(body.mica-arco-theme, .mica-config-ui) {
   --mica-arco-text-disabled: color-mix(in srgb, var(--mica-arco-text) 40%, var(--mica-arco-bg));
   --mica-arco-accent-solid: color-mix(in srgb, var(--mica-arco-accent) 90%, #000);
   --mica-arco-accent-solid-hover: color-mix(in srgb, var(--mica-arco-accent-solid) 92%, #000);
+}
+
+/* 各调色板正文与底色的明度跨度不同；在画布、搜索底和填充底上保留至少 4.5:1。 */
+html[data-theme='light'] :where(body.mica-arco-theme, .mica-config-ui) {
+  --mica-hint-ink: 62%;
+}
+
+html:is([data-theme='mocha'], [data-theme='tokyo-night']) :where(body.mica-arco-theme, .mica-config-ui) {
+  --mica-hint-ink: 70%;
+}
+
+html:is([data-theme='latte'], [data-theme='tokyo-night-light']) :where(body.mica-arco-theme, .mica-config-ui) {
+  --mica-hint-ink: 90%;
+}
+
+:where(body.mica-arco-theme, .mica-config-ui)
+  :is(.arco-input, .arco-textarea, .arco-select-view input, .arco-picker input, .arco-input-tag-input)::placeholder {
+  /* 只给占位符换色。说明和图标不变，禁用态仍由 Arco 读取 --color-text-4。 */
+  --color-text-3: var(--mica-arco-placeholder);
+  font-weight: 400;
+  opacity: 1;
+}
+
+@media (max-width: 767px) {
+  body.mica-arco-theme,
+  .mica-config-ui {
+    --mica-ui-search: 16px;
+  }
 }
 
 @layer mica-arco {
@@ -681,7 +715,7 @@ html[data-appearance='light'] .mica-menu {
   gap: 8px;
   width: 100%;
   min-width: 0;
-  height: 28px;
+  height: var(--mica-menu-row-height);
   padding: 0 8px;
   border: 0;
   border-radius: 4px;
@@ -689,7 +723,8 @@ html[data-appearance='light'] .mica-menu {
   color: var(--mica-arco-text);
   box-shadow: none;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--mica-ui-compact);
+  font-weight: 400;
   line-height: 20px;
   text-align: left;
   white-space: nowrap;
@@ -733,8 +768,8 @@ html[data-appearance='light'] .mica-menu {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: var(--mica-menu-icon-size);
+  height: var(--mica-menu-icon-size);
   color: var(--mica-arco-text-soft);
 }
 
@@ -970,9 +1005,19 @@ html[data-appearance='light'] .mica-menu {
     --field-error: var(--mica-arco-danger);
   }
 
-  /* 设置页里的表单控件要有边界：Arco 默认给的是「填充色 + 透明边框」，而分组卡片
-     本身就是灰底，亮色主题里两者只差几个色阶，输入框和下拉框几乎看不出边。
-     改成画布底 + 1px 描边，悬浮加深，聚焦走主题强调色；禁用态保留 Arco 原样。 */
+  /* Arco 禁用时的底色和分组卡片相同，默认 1px 边框又是透明的。
+     保留禁用字色，用面板底和常规描边区分控件；带前后缀的输入只画外框。 */
+  :is(
+    .arco-input-disabled:not(.arco-input-inner-wrapper .arco-input),
+    .arco-input-inner-wrapper-disabled,
+    .arco-textarea-disabled,
+    .arco-select-disabled .arco-select-view
+  ) {
+    border-color: var(--field-error, var(--mica-arco-line));
+    background: var(--mica-arco-panel);
+  }
+
+  /* 仅可编辑时用画布底并响应悬停、聚焦。 */
   :is(
     .arco-input:not(.arco-input-disabled):not(.arco-input-inner-wrapper .arco-input),
     .arco-textarea:not(.arco-textarea-disabled),
@@ -1030,10 +1075,6 @@ html[data-appearance='light'] .mica-menu {
 
   :is(.config-segmented label:has(> input:focus-visible), .arco-btn.session-tab:focus-visible) {
     outline-offset: -2px;
-  }
-
-  .setting-row:focus-within .setting-row-name {
-    color: var(--mica-arco-text);
   }
 
   .arco-empty.ui-empty {
@@ -1109,17 +1150,29 @@ html[data-appearance='light'] .mica-menu {
     overflow: hidden;
   }
 
+  /* Arco 将标题、正文、关闭按钮渲染为兄弟。标题和关闭按钮共用第一行，
+     多行标题也能居中，正文过长只滚动第二行，保留原有焦点锁与关闭事件。 */
+  .arco-modal.modal-card > :has(> .arco-modal-header) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+    max-height: inherit;
+  }
+
   .arco-modal.modal-card .arco-modal-header {
+    grid-area: 1 / 1;
     height: auto;
     min-height: 44px;
-    padding: 11px 44px 11px 16px;
-    flex: none;
+    padding: 10px 52px 10px 16px;
   }
 
   .arco-modal.modal-card .arco-modal-title {
     text-align: left;
-    font-size: var(--text-subhead);
-    font-weight: 650;
+    font-size: var(--text-title);
+    line-height: 22px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
   }
 
   .arco-modal.modal-card .arco-modal-content {
@@ -1130,13 +1183,25 @@ html[data-appearance='light'] .mica-menu {
   }
 
   .arco-modal.modal-card .arco-modal-close-icon {
-    top: 14px;
-    right: 16px;
+    grid-area: 1 / 1;
+    place-self: center end;
+    position: static;
+    display: flex;
+    margin-inline-end: 16px;
+    margin-bottom: 1px; /* 标题栏下沿的分隔线 */
   }
 
   @media (max-width: 767px) {
-    .arco-input {
+    .arco-input,
+    .arco-textarea,
+    .arco-select-view-input,
+    .arco-select-single .arco-select-view {
       font-size: 16px;
+    }
+
+    /* small 默认行高随字号增加，放大文字时保留原有单行基线。 */
+    .arco-input-size-small {
+      line-height: 22px;
     }
   }
 }

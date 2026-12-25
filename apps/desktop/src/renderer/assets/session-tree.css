@@ -44,14 +44,43 @@
     var(--session-fade-size);
 }
 
-/* 两个图标列和三个间距占 3.5rem，给长标题再留 3.5rem；派生标记保底 4rem。 */
-.session-row-tail {
-  max-width: max(4rem, calc(100% - 7rem));
+/* 整行高亮与上方 Settings 入口共用 Arco 小圆角，焦点轮廓也贴合相同形状。 */
+.session-tree-row,
+.session-tree-section,
+.session-section-toggle {
+  border-radius: var(--border-radius-small);
 }
 
-/* treeitem 复用全局颜色/透明度过渡。选中时保留 bg-active，不随鼠标移入退回悬停底。 */
-.session-tree-row[aria-selected='true'] {
-  box-shadow: inset 0 0 0 1px var(--color-overlay);
+/* 先给标题留足空间，长目录和用户标记从行尾开始省略。 */
+.session-row-tail {
+  max-width: max(4rem, calc(100% - 7rem));
+  font-weight: 400;
+}
+
+/* 选中标记与背景等高，随多行搜索结果一起伸展，不占图标位或参与拖拽命中。 */
+.session-tree-row[aria-selected]::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  left: 2px;
+  inset-block: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-soft);
+}
+
+.session-tree-scroll:not([data-dragging]) .session-tree-row[aria-selected='true']::before {
+  opacity: 1;
+}
+
+.session-row-icon {
+  height: 16px;
+}
+
+.session-tree-row.items-start .session-row-icon {
+  margin-top: 2px;
 }
 
 .session-tree-section,
@@ -238,187 +267,256 @@ button.session-tree-row {
   min-height: 34px;
 }
 
+/* One quiet surface for search, its shortcut and the scope menu. The filter trigger
+   lights up only for a hidden constraint, not for the already-visible time selection. */
+.session-search-bar {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  background: var(--color-overlay);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  transition: background-color var(--motion-fast), border-color var(--motion-base);
+}
+
+.session-search-bar:focus-within {
+  background: var(--color-canvas);
+  border-color: var(--color-accent);
+}
+
+#root .session-search-bar :is(.arco-input-inner-wrapper, .arco-input) {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-fg-strong);
+  min-width: 0;
+}
+
+.session-search-bar .arco-input {
+  font-size: var(--mica-ui-search);
+  line-height: 20px;
+}
+
+.session-search-bar .arco-input-inner-wrapper {
+  padding-inline: 9px 4px;
+}
+
+.session-search-bar .arco-input-group-wrapper {
+  min-width: 0;
+  flex: 1;
+}
+
+.session-search-bar .arco-input-group-prefix,
+.session-search-shortcut {
+  color: var(--mica-arco-placeholder);
+}
+
+.session-search-bar .arco-btn.session-filter-trigger {
+  color: var(--color-fg-muted);
+}
+
+.session-search-shortcut {
+  line-height: 16px;
+  font-family: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  padding-inline: 3px;
+}
+
+.session-search-bar .arco-btn.session-filter-trigger[data-filter-active='true'] {
+  color: var(--color-accent);
+  background: var(--color-accent-subtle);
+}
+
+.session-scope-summary,
 .session-activity-filters:not(:empty) {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  margin: 4px 0 1px;
+  gap: 4px;
+  margin-top: 5px;
 }
 
+.session-activity-filters {
+  flex-wrap: wrap;
+}
+
+.session-scope-summary button,
 .session-activity-filters button {
   --state-ink: var(--color-info);
   display: inline-flex;
-  gap: 4px;
   align-items: center;
-  padding: 3px 6px;
-  font-size: 11px;
+  min-height: 24px;
+  min-width: 0;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: 12px;
   color: var(--color-fg-soft);
-  border-radius: 6px;
-  transition: background-color var(--motion-fast);
+  border-radius: 5px;
+  transition: background-color var(--motion-fast), color var(--motion-fast);
 }
+
+.session-scope-summary button {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+
+.session-scope-summary svg {
+  flex: none;
+}
+
 .session-activity-filters [data-status='error'] { --state-ink: var(--color-danger); }
 .session-activity-filters [data-status='running'] { --state-ink: var(--color-success); }
 .session-activity-filters [data-status='awaiting'] { --state-ink: var(--color-ask); }
 .session-activity-filters button::before {
   content: '';
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--state-ink);
 }
-.session-activity-filters span { font-variant-numeric: tabular-nums; font-weight: 600; }
-.session-activity-filters button:hover { background: var(--color-overlay); }
+
+.session-activity-filters span {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--color-fg-strong);
+}
+
+.session-activity-filters button:hover,
+.session-scope-summary button:hover {
+  background: var(--color-overlay);
+}
+
 .session-activity-filters button[aria-pressed='true'] {
   color: var(--color-fg-strong);
-  background: color-mix(in srgb, var(--state-ink) 15%, transparent);
-}
-@media (pointer: coarse) {
-  .session-activity-filters button { min-height: 40px; padding-inline: 9px; }
+  background: color-mix(in srgb, var(--state-ink) 14%, transparent);
 }
 
-.session-filter-time-tags {
-  display: grid;
-  grid-auto-flow: column;
-  /* 窄面板不换行、也不把五档挤到放不下文案：「24 小时」保底 58px，放不下就横向滚。
-     够宽时 1fr 把五档等分，滚动条藏起来（触控板/Shift+滚轮/方向键仍可移动）。 */
-  grid-auto-columns: minmax(58px, 1fr);
-  gap: 4px;
+/* Fixed targets at every sidebar width: selection moves, labels and rows don't. */
+.session-time-range,
+.session-search-scope-track {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  color: var(--color-accent);
+  box-shadow: inset 0 -1px var(--color-line-soft);
+}
+
+.session-time-range {
   margin-top: 4px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
 }
 
-.session-filter-time-tags::-webkit-scrollbar {
-  display: none;
-}
-
-/*
- * 与侧栏里 subagent 标签同一套语言：灰底方标签，不做胶囊、不加描边。
- * 五档共用一条等分列：宽度随面板自适应、彼此永远一样大，换档时点按面积不跟着文案变。
- */
-.session-filter-time-tag {
+.session-time-range > button,
+.session-search-scope-option {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 1 1 0;
   min-width: 0;
-  min-height: 30px;
-  padding: 0 4px;
+  height: 30px;
+  padding: 0;
   border: 0;
-  border-radius: 4px;
-  background: var(--color-overlay);
   color: var(--color-fg-muted);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.2;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-soft);
 }
 
-.session-filter-time-tag:hover {
+.session-time-range > button[aria-haspopup] {
+  flex-grow: 1.22;
+  gap: 2px;
+}
+
+.session-time-range > button:hover,
+.session-search-scope-option:hover {
   color: var(--color-fg-strong);
 }
 
-.session-filter-time-tag[aria-pressed='true'] {
-  background: var(--color-accent-subtle);
+.session-time-range > button[aria-pressed='true'],
+.session-search-scope-option[aria-pressed='true'] {
   color: var(--color-accent);
+  font-weight: 600;
 }
 
-.session-filter-time-tag:focus-visible {
+.session-tree-toolbar button:focus-visible {
   outline: 1px solid var(--color-accent);
-  outline-offset: 1px;
+  outline-offset: -1px;
+  border-radius: 4px;
 }
 
-@media (pointer: coarse) {
-  .session-filter-time-tag {
-    min-height: 36px;
-  }
-}
-
-/*
- * 搜索匹配范围：与上面的时间档同一条左右边缘。范围名放在分段轨里，
- * 三个选项等分剩余宽度，计数贴右；不再是一排字号 11px 的裸文字按钮。
- */
 .session-search-scope {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 30px;
-  margin-top: 6px;
+  margin-top: 2px;
 }
+
 .session-search-scope-track {
-  display: flex;
   flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0;
 }
-.session-search-scope-label {
-  flex: none;
-  padding: 0 6px 0 0;
-  color: var(--color-fg-dim);
-  font-size: 11px;
-  line-height: 1;
-}
-.session-search-scope-option {
-  display: inline-flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  justify-content: center;
-  height: 30px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--color-overlay);
-  color: var(--color-fg-muted);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color var(--motion-fast),
-    color var(--motion-fast);
-}
-.session-search-scope-option:hover {
-  color: var(--color-fg-strong);
-}
-.session-search-scope-option[aria-pressed='true'] {
-  background: var(--color-accent-subtle);
-  color: var(--color-accent);
-}
-.session-search-scope-option:focus-visible {
-  outline: 1px solid var(--color-accent);
-  outline-offset: -1px;
-}
+
 .session-search-scope-count {
-  flex: none;
-  color: var(--color-fg-dim);
   font-size: 11px;
+  color: var(--color-fg-muted);
+  min-width: 42px;
+  text-align: center;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-@media (pointer: coarse) {
-  .session-search-scope-track {
-    height: 36px;
-  }
-  .session-search-scope-option {
-    height: 36px;
-  }
+
+.session-tree-frame {
+  container: session-list / inline-size;
 }
 
-/* 保留 Arco 按钮的交互态，只为这枚漏斗映射选中的主题色。 */
-.session-filter-trigger[data-filter-active='true'] {
-  --color-secondary: var(--color-accent-subtle);
-  --color-secondary-hover: var(--color-accent-region);
-  --color-secondary-active: var(--color-accent-region);
-  color: var(--color-accent);
+.session-tree-scroll:not([data-mobile]) .session-tree-row {
+  min-height: 28px;
+  font-size: 13px;
+}
+
+.session-focus-tasks .session-tree-section {
+  margin-top: 2px;
+}
+
+.session-focus-tasks .session-section-toggle {
+  color: var(--color-fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.session-tree-row[data-session-status='awaiting'] .session-row-time {
+  color: var(--color-ask);
+}
+
+.session-focus-tasks {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-line-soft);
+}
+
+.session-tree-bucket {
+  color: var(--color-fg-muted);
+}
+
+@container session-list (max-width: 286px) {
+  .session-tree-row .session-row-directory { display: none; }
+  .session-activity-filters { column-gap: 1px; }
+  .session-activity-filters button { padding-inline: 4px; }
+}
+
+@container session-list (max-width: 218px) {
+  .session-search-shortcut { display: none; }
+  .session-time-range > button[aria-haspopup] { gap: 0; }
+  .session-activity-filters button { font-size: 11px; }
+  .session-time-range > button, .session-search-scope-option { font-size: 11px; }
+}
+
+@media (pointer: coarse) {
+  .session-activity-filters button,
+  .session-scope-summary button,
+  .session-time-range > button,
+  .session-search-scope-option { min-height: 38px; }
 }
 
 /* 侧栏写操作（拖入分组 / 新建 / 改名等）等待宿主落盘时盖在整棵会话树上的一层提示。

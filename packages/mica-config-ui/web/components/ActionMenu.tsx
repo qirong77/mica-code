@@ -7,11 +7,13 @@ import {
   type ComponentProps,
   type HTMLAttributes,
   type KeyboardEvent,
+  type ReactElement,
   type ReactNode,
 } from 'react';
 // 深路径导入：与控制台各页一致（ArcoSettings.tsx 也是这么写的）。barrel 会把整个
 // Arco 都拉进调用方的 chunk，而这个菜单也要给「38px 的浏览器顶栏」这种小页面用。
 import ArcoButton from '@arco-design/web-react/es/Button';
+import Dropdown from '@arco-design/web-react/es/Dropdown';
 // The host's ArcoProvider (or the editor's virtual theme) supplies the shared CSS.
 import { clickCameFromTextSelection } from '../textSelection.js';
 
@@ -25,6 +27,54 @@ export type MenuItemProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   danger?: boolean;
   selected?: boolean;
 };
+
+/** 侧开动作菜单沿用 Arco SubMenu 的 Dropdown/Trigger 定位。条目仍复用 MenuList
+ * 的禁用、文本选择和键盘规则。手机下钻不传 droplist，不挂载第二个弹层。 */
+export function MenuSubmenu({
+  children,
+  droplist,
+  popupVisible,
+  onVisibleChange,
+}: {
+  children: ReactElement<MenuItemProps>;
+  droplist?: ReactElement<MenuListProps> | null;
+  popupVisible: boolean;
+  onVisibleChange(visible: boolean): void;
+}) {
+  // Trigger 延时关窗时用的是移出瞬间的回调。移到相邻入口后，旧入口已经被受控值关闭，
+  // 不能再用它迟到的 false 去收起新菜单。
+  const current = useRef(popupVisible);
+  useEffect(() => {
+    current.current = popupVisible;
+  }, [popupVisible]);
+  // undefined 表示不启用级联；null 是已启用、等待触发后才读取数据的菜单。
+  if (droplist === undefined || children.props.disabled) return children;
+  return (
+    <Dropdown
+      droplist={popupVisible ? droplist : null}
+      popupVisible={popupVisible}
+      onVisibleChange={(open) => {
+        if (open !== current.current) onVisibleChange(open);
+      }}
+      trigger={['hover', 'click']}
+      triggerProps={{
+        position: 'rt',
+        // 首行对齐触发行：4px 菜单内边距 + 1px 描边；边缘自动翻到另一侧。
+        popupAlign: { right: [5, -5], left: [5, -5] },
+        autoFitPosition: true,
+        autoFixPosition: true,
+        popupHoverStay: true,
+        clickToClose: false,
+        containerScrollToClose: true,
+        mouseEnterDelay: 120,
+        mouseLeaveDelay: 180,
+        duration: 0,
+      }}
+    >
+      {children}
+    </Dropdown>
+  );
+}
 
 function enabledItems(menu: HTMLDivElement): HTMLElement[] {
   return Array.from(

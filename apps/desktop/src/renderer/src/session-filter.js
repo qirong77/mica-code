@@ -18,9 +18,10 @@ export {
 } from '@packages/mica-web-shared/session-search.js'
 
 import { sessionTimeSinceMs, sessionTimeRange } from '@packages/mica-web-shared/session-search.js'
+import { byUpdatedDesc } from './session-dnd'
 
 export const ACTIVITY_LABELS = {
-  awaiting: 'Awaiting', running: 'Running', unread: 'Unread', error: 'Error'
+  awaiting: '等你', running: '运行中', unread: '未读', error: '异常'
 }
 
 // 只统计行本身的状态。折叠父节点代显的点不能再算一个任务。
@@ -31,6 +32,32 @@ export function sessionActivityGroups(sessions, drafts, sessionState, draftState
   for (const item of sessions) groups[sessionState(item)]?.sessions.push(item)
   for (const item of drafts) groups[draftState(item)]?.drafts.push(item)
   return groups
+}
+
+// 机器和项目限定整个视图。时间只裁剪历史；等你、运行中不因超过 4h 而消失。
+// 每档都把当前任务与历史分开。只改变投影，不写入分组或手动排序。
+export function sessionFocusView({ sessions, drafts, cwd, mode, now, sessionState, draftState }) {
+  const scoped = filterByCwd(sessions, cwd)
+  const scopedDrafts = filterByCwd(drafts, cwd)
+  const groups = sessionActivityGroups(scoped, scopedDrafts, sessionState, draftState)
+  groups.unread.sessions = filterSessions(groups.unread.sessions, mode, { now })
+  groups.error.sessions = filterSessions(groups.error.sessions, mode, { now })
+  // 沿用冻结的排序时刻，流式检查点更新不会让并发任务互换位置。
+  groups.awaiting.sessions.sort(byUpdatedDesc)
+  groups.running.sessions.sort(byUpdatedDesc)
+  const tasks = [...groups.awaiting.sessions, ...groups.running.sessions]
+  const taskDrafts = [...groups.awaiting.drafts, ...groups.running.drafts]
+  const taskIds = new Set(tasks.map((row) => row.id))
+  const liveDrafts = new Set(taskDrafts)
+  const recent = filterSessions(scoped, mode, { now })
+  return {
+    groups,
+    tasks,
+    taskDrafts,
+    taskIds,
+    history: tasks.length ? recent.filter((row) => !taskIds.has(row.id)) : recent,
+    historyDrafts: taskDrafts.length ? scopedDrafts.filter((row) => !liveDrafts.has(row)) : scopedDrafts
+  }
 }
 
 /**

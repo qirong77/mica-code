@@ -1,11 +1,33 @@
 # UI 规范
 
+## Web 组件规范（桌面、设置页、插件共用）
+
+**先看 `@mica-config-ui/web`，再看 Arco，最后才自己写。** 共享组件已覆盖的交互直接复用。缺能力时先扩展 `packages/mica-config-ui/web/components` 中的适配器，按需加载 Arco 样式到 `arco-settings.css`，不引入全局 reset。页面只组织内容、数据状态和业务动作，不重新实现焦点锁、浮层定位、碰撞检测和悬停计时。新增自定义交互要在这里注明标准组件无法覆盖的需求并补测试。
+
+| 场景 | 使用入口 | 责任边界 |
+| --- | --- | --- |
+| 提交、取消、危险操作 / 工具栏图标 | `Button` / `ArcoAction iconOnly` | 主操作用 `accent`。图标按钮有可访问名称；禁用不改变尺寸。 |
+| 录入、鉴权、数字、开关 | `SettingRow` + `Input` / `SecretInput` / `InputNumber` / `Switch` | 字段名、说明、报错归行，校验与保存归页面。 |
+| 值选择 | `SelectMenu` / `Select`、`Segmented`、`Cascader`、`DateField` | 同一字段的层级值才用级联选择器。不要用它执行菜单命令。 |
+| 命令及下一级命令 | `MenuList` / `MenuItem` / `MenuSubmenu` | 共享行复用 Arco Button；`MenuSubmenu` 用 Arco Dropdown 负责触发、挂载、翻转和避让。缓存与异步结果由调用方管理。 |
+| 提示、说明、对话框 | `ArcoTooltip`、`ArcoPopover`、`Modal` | 被动提示用 Tooltip；可点开的字段说明用 Popover。Esc 先收最上层，再退回父级，禁止第二套 Tab 陷阱。 |
+| 内容与状态 | `PageFrame`、`SettingsGroup`、`SessionTabs`、`DataTable`、`Alert`、`Empty` | 页面控制布局，不覆盖基础控件的高度、选中或禁用行为。 |
+
+### 字体、间距与层级
+
+- 桌面和设置使用同一系统字体栈。页标题 18/600，分组和弹窗标题 16/600，字段 14/500，列表和紧凑搜索 13，辅助说明 12，时间、来源、计数 11。技术标识才用等宽，数字计数用等宽数字。移动端可输入文字至少 16px。对话正文、代码编辑器、终端保留自己的阅读设置。
+- 间距按 4px 递进：说明与控件 4，同行元素 8，紧凑组 12，分区 16，常规表单行与卡片水平内边距 20，内容左右边距 24。窄屏内容、卡片左右各 12。卡片取 `--card-bg`，亮底将 `--panel-muted` 向画布混合，不同时冲淡控件、描边与选中态。
+- 输入值用正文色。占位说明用 `--mica-arco-placeholder`、400 字重，桌面/设置/Portal 同源；按主题核对画布、填充底、侧栏搜索底至少 4.5:1。不可用值仍用 `--color-text-4`，不要靠整框透明处理。
+- 一级、二级菜单均为 28px 行高、13px 文字、16px 图标槽、8px 间距、4px 行圆角。无图标的同组项也保留图标位；二级菜单首项对齐父项，不继承挂载位置的 `font`。触屏下钻列表按移动端规范。模型/推理强度双栏预览、光标补全、可拖动列表与移动端底部面板只自定义标准组件未提供的交互。
+- 验收：浅色/深色与其他主题，普通和窄容器；空值、已填、禁用、报错、长名称；键盘、鼠标与点按。检查实际 DOM 的字号和行高，不能只看 Arco 外壳的样式。共享规则补在 `appearance-tokens.test.ts`、`ArcoSettings.test.ts`、`noNativeControls.test.ts` 和对应交互测试。
+
 ## 主会话区的块（统一左轨）
 
 - 主对话流中，用户气泡和助手正文不加左线。通知、命令回执、重试、长回复摘要、压缩检查点和历史加载提示都用 `.chat-block`。普通行复用 `renderer/src/SessionBlock.jsx` 的 16px 图标槽与正文槽；需要折叠、重试或独立操作的行在外层复用 `.chat-block` 和 `data-tone`，不要把线挂在会折叠的正文上。
 - 颜色只由 `data-tone` 决定，取值 `info / running / success / warning / error`（`SESSION_BLOCK_TONES`），定义在 `assets/app.css` 的 `.chat-block[data-tone]`，走既有 `--notice-accent`。`running` 用中性灰而不是主色：浅色主题里 `--color-accent` 与 `--color-info` 同值，用主色会让「进行中」和「提示」长得一样；「在跑」由图标自转表达。
 - `main-chat.css` 在 `.chat-transcript > .chat-block`、`.chat-thinking-main`、`.chat-status-dock` 共用一条绘制规则：2px 圆头，圆心 `--chat-marker-x`（4.5px），语义色与 `--color-line-soft` 各占 50%。摘要生成中、失败、展开和收起都保留左线，不再叠加横分隔线或用户气泡色带。窄屏的提问导航和正文共用 `--session-gutter`，刻度不覆盖左线。
 - 输入区的 Ask 卡保留独立识别色 `--color-ask`，排队行是未发出的用户消息，两者不加状态线。
+- 主对话输入卡聚焦时仅用 `--color-line` 略微加强原有 1px 中性描边，不加主题色光圈，不改变卡片阴影。模型、菜单等操作的键盘焦点仍由控件自己显示。
 - 插件往主会话写回执只走 `ctx.ui.notice`。`SessionNotice.jsx` 适配通知数据；`SessionBlock.jsx` 中 `SessionReceipt` 负责文本与详情，`SessionBlock` 负责图标、标题和操作，`SessionBlockFrame` 是折叠行也共用的外框。`api.ui.SessionBlock` 只在插件整页和浮窗本地呈现，白名单为 `tone`、`title`、纯文本子内容和 `details`。不要用插件名、文案或插件传入的类名决定配色。
 - 改动这一片之后用 `apps/desktop/scripts/ui-forms/` 的单页基线过一遍（形态清单见该目录 README），别只看当前这一种状态。
 
@@ -24,8 +46,8 @@
 - 设置侧栏固定 260px（与桌面主侧栏的默认宽度一致，但不跟随主侧栏被拖宽后的宽度）：设置页没有独立拖拽条，跟随主侧栏会让拉宽后的主侧栏把设置导航撑掉半屏，而这里的菜单项都很短。导航行与主页面入口同一套尺寸：28px 高、13px 字、14px 图标、左右各 10px 内边距。
 - 新页面只用既有积木：`PageFrame`、`Button`、`Tag`、`Switch`、`CollapsiblePanel`、`SettingsGroup`、`SettingRow`、`SplitView`、`ControlEndpointList`；文案走 `labels.ts`。
 - 三块骨架：`PageFrame`（窄页头 + 内容区）、`SettingsGroup` + `SettingRow`（一页一块面，行间靠留白分开）、`SplitView`（左列表 + 右详情）。
-- 表单行走 Arco Form 视觉（`SettingRow`）：横排时标签列固定 150px 右对齐、14px、次级字色，与 28px 控件首行对齐；必填字段传 `required` 画红色星号，说明与报错 12px 跟在控件下方（间距 4px）。横向内边距归容器（`SettingsGroup` 体 20px、`entry-row` 展开体）给，表单项间距 20px，行间不画分隔线——不要再在行上叠回 hairline + 内边距的旧皮肤。宽字段（`wide`）、弹窗内表单（`.dialog-form`）与窄容器（<460px）用 Arco 竖排：标签回到左边压在控件上方，间距 8px；弹窗内输入占满整行，不收 420px。
-- Web 基础控件以 Arco Design React 为实现：`Ui.tsx` 保留共享语义接口，`SelectMenu` / `DateField` / `Modal` / `DataTable` 适配原有业务契约，普通输入从共享入口引入 `Input` / `InputNumber`，动作菜单复用 `MenuList` / `MenuItem` / `MenuSeparator`（定位与开合交给调用方，共享表面、行样式及键盘导航）。`ArcoProvider` 供完整 App 统一配置语言、尺寸与弹层容器；`ArcoAction` 透传原生按钮事件与 ref。标准表单使用 Arco `small`（28px / 14px），密集工具栏使用 `mini`（24px / 12px）；不按设置页容器重写基础控件高度，20/22px 纯图标动作保留业务特例。设置骨架圆角采用 2 / 4 / 8 / 12px 阶梯。`arco-settings.css` 按需载入控件样式，在 `body.mica-arco-theme` 与 `.mica-config-ui` 映射主题；页面旧控件皮肤不得覆盖 Arco。保留页面骨架、导航、布局与专用编辑器，不另写第二套基础控件。
+- `SettingRow` 默认左名右值，字段名右对齐，必填星号用 `required`。标签列通常 150px，Config 120px，弹窗与窄栏 96px。`fields` 容器小于 320px 或 `wide`（如主题卡片）才上下排。标签与开关居中对齐 28px 控件首行。弹窗控件填满右列。纯文字 `hint` 折进字段名后的独立说明按钮，悬停、聚焦或点按可读；操作、阻断提示和错误留在控件下，不能放到说明里。
+- Web 基础控件以 Arco Design React 为实现：`Ui.tsx` 保留共享语义接口，`SelectMenu` / `DateField` / `Modal` / `DataTable` 适配原有业务契约，普通输入从共享入口引入 `Input` / `InputNumber`，动作菜单复用 `MenuList` / `MenuItem` / `MenuSeparator`（嵌套使用 `MenuSubmenu`，共享表面、行样式及键盘导航）。`ArcoProvider` 供完整 App 统一配置语言、尺寸与弹层容器；`ArcoAction` 透传原生按钮事件与 ref。标准表单使用 Arco `small`（28px / 14px），密集工具栏使用 `mini`（24px / 12px）；不按设置页容器重写基础控件高度，20/22px 纯图标动作保留业务特例。设置骨架圆角采用 2 / 4 / 8 / 12px 阶梯。`arco-settings.css` 按需载入控件样式，在 `body.mica-arco-theme` 与 `.mica-config-ui` 映射主题；页面旧控件皮肤不得覆盖 Arco。保留页面骨架、导航、布局与专用编辑器，不另写第二套基础控件。
 - 浮层只有一套皮肤：`.mica-menu` 与 `.mica-picker-surface` 写在同一条声明里（白底 `--mica-arco-bg`、1px `--mica-arco-line` 描边、6px 圆角、`--popup-shadow` 亮暗两档的淡投影），模型面板（`.composer-model-panel`）也取这一份，不要在调用处另写边框 / 圆角 / 阴影。`FloatingMenu` 与 `conversationMenuSurface`（右键菜单、二级菜单、输入框「+」的级联子菜单）同样套 `mica-picker-surface`，根菜单与子菜单必须同底色，不再保留 `bg-panel/98` + `backdrop-blur` + `shadow-2xl` 那套旧皮肤。行是 28px 高、13px 字、14px 图标（图标位 16px）、4px 圆角；悬浮与聚焦用 `--mica-arco-raised`，`--mica-arco-active` 只留给选中态，悬浮不换字色（Arco 的 `.arco-btn-text:hover` 会把文字染成主色，已被压掉）。改行高要同步 `browser-recents.js` 的 `RECENT_ROW_HEIGHT`（它按行高算「最近访问」浮层窗口的高度），否则浮层会多出一条空白。
 - 纯图标动作显式传 `iconOnly`，共享适配层用双轴居中，禁止沿用文字内边距；文字动作继承所在工具栏字号与字色，状态色仍交给 Arco。普通导航、工具栏与文字动作使用当前主题的中性色，不套 Arco 默认蓝色；主操作与选中态才使用主题强调色，危险/成功/警告保留语义色。主题沿用现有六套与 `auto`，组件及 body Portal 通过同一份 token 映射即时更新。
 - 按钮统一两种形态，所有标准按钮都有边框与背景色：**主按钮**（共享 `Button variant="accent"` / Arco `type="primary"`）是主题强调色实心底（浅色主题即蓝底白字）+ 同色系描边；**次按钮**（`default` / `ghost` / `danger` / `danger-ghost` / Arco `secondary`）是淡色底（`--mica-arco-raised`）+ 1px 边框（`--mica-arco-line`），悬浮加深描边（`--mica-arco-line-strong`），危险动作用淡红底 + 红字 + 淡红边框。`ghost` / `danger-ghost` 不再渲染无框纯文字；整行按钮（`mica-arco-row`）、菜单行（`mica-menu-item`）与 `ArcoAction` 的纯图标工具动作不吃这层边框，不要给它们补外框。映射在 `Ui.tsx` 的 `Button`，描边规则在 `mica-config-ui/web/arco-settings.css` 的 `@layer mica-arco`。
@@ -33,7 +55,7 @@
 - Config 页只按字段编辑 providers；`mcpServers` 与 `capabilityDefaults` 不在这页编辑——前者在 MCP 页按字段填，后者跳到 Capabilities 页。
 - MCP 页没有左列表：`mcpServers` 的协议与字段是固定的，一页就一个 `SettingsGroup`，一个 server 一张可折叠的 `entry-row`（与服务商同一套行），折叠行显示名称 / 连接方式 / 命令或地址 / 连接状态，展开接字段行。类型用 `Segmented`，本地进程填命令 / 参数 / 环境变量 / 工作目录 / 标准错误，HTTP 填地址 / 请求头；切类型会删掉另一侧的已知键（配置文档里同时留着 `command` 与 `url` 的条目说不清是哪种）。连接状态与工具列表只属于当前 `settings://config`，类型换掉后不再显示。右上角「编辑 JSON」是**整份** `mcpServers`（也接受文档里抄来的 `{ "mcpServers": { … } }`），与表单是同一份内容的两种形态；转换唯一实现是 `web/mcpDraft.ts`。
 - MCP 的读写都走整份：`readMcpDetails` 返回文档里的 `mcpServers` 原文（`content`，不展开 `${VAR}`——按展开后的值写回去会把占位符换成这一台机器的端口），保存是 `writeMcpServers(content)` 一次写整份。逐条写会把改名 / 删除拆成两次请求。
-- 服务商在分组里是一行：折叠显示 id（唯一的名称，不再另设显示名称）/协议/地址/模型数，展开接字段行；有错误强制展开并标「待修正」。「添加服务商」是弹窗（`web/components/AddProviderDialog.tsx`，共享 `Modal`）：同一套字段先在弹窗里填好并做名称必填 / 不重名 / API Base 必填校验，确认后才追加进配置文档并展开那一行；取消不会在列表里留下空壳。模型列表全靠手填（没有「模型列表地址」），展开体最后一行是「测试连接」：它用页面上当前的地址 / Key / 协议 / 第一个模型发一次最小请求，结论就写在按钮右边。
+- Config 有服务商时先展示新会话默认模型，空配置先展示添加入口。默认模型、服务商编辑和添加弹窗均左名右值；自动选择显示第一个可用服务商和模型。服务商折叠显示 id / 协议 / 隐藏状态 / 模型数，地址见悬停提示。请求头在高级设置里，删除在展开区且需要危险确认；有错误强制展开并标「待修正」。「添加服务商」是弹窗（`web/components/AddProviderDialog.tsx`，共享 `Modal`）：同一套字段先在弹窗里填好并做名称必填 / 不重名 / API Base 必填校验，确认后才追加进配置文档并展开那一行；取消不会在列表里留下空壳。模型列表全靠手填（没有「模型列表地址」），展开体的「测试连接」：它用页面上当前的地址 / Key / 协议 / 第一个模型发一次最小请求，结论就写在按钮右边。
 - 配置页的公共客户端方法在 `mica-config-ui/web/actionClient.ts`。浏览器客户端和 Bun 服务端按 `apps/config-web/src/httpRoutes.ts` 中相同的方法、路径和视图收发请求。普通模式由 Bun 接受 `/api/events` 心跳，开发模式由 Vite 的 HTTP 监听器直接完成握手，普通 API 经代理到相同的动作处理器。
 - Sessions 左栏两端都经 `packages/mica-config-ui/src/server/sessions.ts` 的数据协议读取：本地 SQLite 使用元数据投影与 revision 缓存，云端使用 Session Service 列表；详情、对话分页与 Context 共用 `sessionView.ts`。
 - Roles 保持左列表 + 右编辑器：`default` 保留选择，明确标为「默认系统提示词」，正文只读且可复制；选择它不重复追加。自定义 Role 只编辑追加正文，页面说明它位于默认正文之后、同属系统提示词，不替换默认正文。两个宿主都拒绝创建、写入、删除 `default` 及其大小写 / `.md` 后缀 / 首尾空白别名。
@@ -42,9 +64,9 @@
 - Context 分析的工具定义只读 `snapshot.lastToolSchemas` 的最近一次请求记录，Tool Schema 总数计入占用来源并提供独立明细，MCP server / 工具是其子项，不重复计总量；旧会话显示「未记录」，compact 后说明这组数据与当前快照不完全对应，不拿当前工具集冒充历史。
 - 浏览器侧（`web/`）只能 import 纯子模块：`mica-plugin` / `mica-common` 的包入口会顺带导出读写文件的模块，dev 下整页白屏且 tsc 与单测都看不出来（`web/browserImports.test.ts` 静态挡住）。
 - 密钥类输入统一用 `web/components/SecretInput.tsx`：默认密文 + 眼睛按钮切明文，明文状态在组件内，收起或换页自动回到密文。
-- 配置页不提供 effort 开关：由模型规则按模型名决定。
+- 默认模型可填写可选的 Effort 档位；留空按模型默认值。
 - 表单转换唯一实现 `web/configDraft.ts`；写入保留未知键，已知键固定顺序，可选字段留空即删键。MCP 页同理（`web/mcpDraft.ts`）。
-- Capabilities 页只有一份「默认配置」，页签顺序是 提示词控制 / Tools / Skills / MCP servers，顶部不放作用范围切换也不放搜索：默认值读写仍在 `src/server/capabilityDefaults.ts`，静态目录合并插件清单、已发布技能与常驻宿主写下的 `plugin-tools.json` 工具投影（`subagent_*` 这类插件工具靠它列出，见 `plugins.md`；读侧按启停过滤）。有会话宿主时 `ConfigWebApp.capabilitiesRuntime` 接到该会话的 `mica/capabilities/get|set`，展示实际注册工具、技能归属与完整 schema，没有宿主时明确提示读不到动态正文。与会话设置共用的能力列表中，单项组直接平铺，多项组保留组头与整组开关。
+- Capabilities 页只有一份「默认配置」，页签顺序是 提示词控制 / Tools / Skills / MCP servers，顶部不放作用范围切换也不放搜索：默认值读写仍在 `src/server/capabilityDefaults.ts`，静态目录合并插件清单、已发布技能与常驻宿主写下的 `plugin-tools.json` 工具投影（`subagent_*` 这类插件工具靠它列出，见 `plugins.md`；读侧按启停过滤）。有会话宿主时 `ConfigWebApp.capabilitiesRuntime` 接到该会话的 `mica/capabilities/get|set`，展示实际注册工具、技能归属与完整 schema，没有宿主时明确提示读不到动态正文。与会话设置共用的能力列表中，单项组直接平铺，多项组保留组头与整组开关。名称、描述与来源组成可键盘访问的详情入口，右置开关独立启停。「只看关闭项」在分组后过滤，不影响整组操作范围与计数。Tools / MCP 标默认启用，Skills 标默认注入。
 - Capabilities 不单独提供 Plugins 页签；插件来源直接标在 Tools / Skills / 提示词控制的对应条目上。宿主 `builtin.*` 直接在 Tools / 提示词控制中展示；工具来源显示插件名称或「内置」。当前会话确认某插件没有提示词段落时，不画无效的「提示词注入」开关。
 - 提示词控制是单列列表，一行就是提示词里的一段；段名取注册的可读 `label`，插件来源优先取运行时快照的 `pluginName`，宿主内置段只显示段名，不把 `builtin.*` 标识上屏（`web/components/PromptControlsPanel.tsx`）：行首把手拖动排序，行上一枚开关决定是否注入，展开后才出现编辑器与“原文 / 恢复原文”。不显示字符数、复制正文、整份预览这类辅助信息，也没有说明性提示行；空段落展开时压缩编辑器高度并注明「当前为空，不会注入」。把手支持 ↑/↓ 微调（键盘可达）。展开/收起是 160ms 的 `grid-template-rows` 过渡（收起先收高度再卸载编辑器，箭头同步旋转 140ms），`prefers-reduced-motion` 下全部关掉。全局控制存配置文档 `settings://prompt-controls`（含 `order`），不改插件文件或存档，下一轮开始生效；固定 system 行没有把手，始终留在首位、始终只读。
 - 插件页是「目录 + 整页详情」：目录首个页签是「全部」，其后按已声明的桌面能力 / 可配置能力 / 其他工具 / 用户来源切换卡片网格（停用的卡片压暗），每张卡显示清单 `icon`（`web/pluginIcons.tsx` 的 `resolvePluginIcon`：`mascot-*` 整彩 SVG 资源（`web/icon-assets/`，`?raw` 内联成 `data:` 图片，卡片与详情分别用 34px 和 44px 的 `variant="catalog"` 彩稿，透明版描边按原宽度的 80% 显示，16px 及以下默认用 `compactIcons` 单色线稿，`variant="brand"` 保留彩稿）或 lucide 线性图标，未登记回落默认方块图标）与一枚启停开关（卡片是「外壳 + 打开详情的按钮 + 右上角的开关」，开关不能塞进按钮里）；点开进入单插件详情页，返回走详情页自己的返回行。**开关是唯一的启停控件**：卡片脚注与详情页信息表的「加载」行只说装配结论（已加载 / 已跳过 / 加载失败 / 尚未加载，停用时是「已停用」），不要再放一枚「已启用」标签去重复开关的语义（唯一实现在 `pluginRunningStatus()`）。清单 icon 不参与内核逻辑，只在配置页呈现。
@@ -76,7 +98,7 @@
 - 全站一套 token：`assets/app.css` 的 `@theme` 里定义 `--default-transition-duration` / `--default-transition-timing-function`（Tailwind 的 `transition-*` 工具类默认取这两项，JSX 里已有的 `transition-colors` 因此自动跟随）与 `--ease-soft` / `--ease-emphasized` / `--ease-exit`；`:root` 里定义 `--motion-fast`（90ms，按压与悬浮）/ `--motion-base`（140ms，浮层、切页与终端抽屉收起）/ `--motion-slow`（200ms，整块入场与终端抽屉展开）/ `--motion-panel`（280ms，侧栏等整页结构切换）。终端收起固定比展开快一档，别把它拉回 280ms。
 - 入场只写在一个地方：`app.css` 末尾的「动效」段。`@keyframes motion-pop-in`（浮层、右键菜单、选择器，4px + 0.98）、`motion-rise-in`（切页、卡片、提问卡与排队项，5px）、`motion-pane-in`（对话区里打开的文件，横向 12px）、`motion-swap-in`（内容替换，3px）、`motion-toast-in`（顶部通知）、`motion-fade-in`（设置页、图片遮罩与选择器遮罩）。新面板要入场就在那里加它的类名，别在组件文件里另写 keyframes。
 - 入场默信用 `animation`：元素挂载即播，`display: none → flex` 切回可见时也会重播，所以 `App.jsx` 里那些常驻实例（对话 / 统计 / 文件靠 `visible` 切 display）不需要 JS 配合。**自绘面板里唯一的退场是终端抽屉**：外层高度在设定值与 0 之间过渡，用 `@starting-style` 补首次挂载的起始帧，结束时才把 `visibility` 切掉（`step-end`），内层保持固定高度让 xterm 不被反复 resize；其它面板仍然只做入场，不为退场引入延迟卸载（Arco 弹窗自带的开合动画不在此列）。
-- **折叠 / 展开只用 `renderer/src/Collapse.jsx`**，不要各写一套 `max-height` 或量高度：它用 `grid-template-rows: 0fr ↔ 1fr` 让浏览器自己解算内容高度（`app.css` 的 `.motion-collapse`），收起时延迟 160ms 再卸载内容，展开时先以 0fr 挂上一帧再放开。树（文件树目录、会话分组、Git 面板根）、侧栏分区、回合日志都走它；给新面板加折叠时包一层 `<Collapse open={...}>` 即可。收起过程中内容带 `aria-hidden` 且不接收点击。文件树的懒加载依赖「收起时内容不挂载」，别把 `Collapse` 换成常驻 DOM。
+- **桌面 renderer 折叠 / 展开只用 `renderer/src/Collapse.jsx`**，不要各写一套 `max-height` 或量高度：它用 `grid-template-rows: 0fr ↔ 1fr` 让浏览器自己解算内容高度（`app.css` 的 `.motion-collapse`），收起时延迟 160ms 再卸载内容，展开时先以 0fr 挂上一帧再放开。树（文件树目录、会话分组、Git 面板根）、侧栏分区、回合日志都走它；给新面板加折叠时包一层 `<Collapse open={...}>` 即可。收起过程中内容带 `aria-hidden` 且不接收点击。文件树的懒加载依赖「收起时内容不挂载」，别把 `Collapse` 换成常驻 DOM。
 - 可旋转的箭头（`rotate-90` 切换）要带 `transition-transform`：Tailwind v4 把 `rotate-90` 编译成独立的 `rotate` 属性，而 `transition-transform` 的 `transition-property` 含 `rotate`，两者才配得上；只写 `rotate-90` 是瞬间翻转。
 - 页签 / 筛选切换后的内容用 `.motion-swap-in`（淡入 + 抬 3px，140ms）：例如统计页切换会话筛选后的会话明细。它只在元素**新挂载**时播——同类型元素复用同一个 DOM 节点时不会重播，所以换内容的分支要真正换组件或加 `key`。
 - 图表里的数据条用 `.motion-bar`（从 `scaleX(0)` 长到目标宽度，200ms；右对齐的底纹条用 `.motion-bar-right`）。目标宽度仍然由行内 `style` 给出，动画只负责「从没有到有」；不要改成过渡 `width`，一屏几十条会逐帧重排。
@@ -86,7 +108,7 @@
 - 按压反馈只给 `.arco-btn:not(.mica-arco-row)`：整行按钮缩一下会让整行文字跟着抖，那种场景本来就是背景色在反馈。
 - 统计页的概览卡片和明细分区入场（`.stats-panel` / `.stats-section`，按 `.stats-overview` / `.stats-modules` 的 `:nth-child` 28ms 步进）写在 `stats/stats.css`，keyframes 仍取 `app.css` 的 `motion-rise-in`。
 - 弹窗动效收在 `arco-settings.css` 末尾：Arco 默认 400ms、从 0.5 倍带 1.3 过冲，改成 200ms 软曲线、从 0.96 起。Arco 的规则在 `layer(mica-arco)` 里，覆盖它的规则写在分层之外，不需要 `!important`。
-- 配置页（`packages/mica-config-ui/web/styles.css`）不加载 `app.css`，拿不到 `--motion-*`：那里的时长与曲线写同一条曲线的字面量 `cubic-bezier(0.22, 1, 0.36, 1)`。
+- 独立 Config Web 不加载 `app.css`，共享组件使用 `var(--motion-base, 140ms)` 等带回退的变量。服务商与提示词展开共用 `web/components/useBodyAnimation.ts` 和 `.settings-fold`，160ms 网格过渡，关闭即不可交互并重新遮挡密钥，动画后卸载。
 - `prefers-reduced-motion: reduce` 有一条全局兜底（`app.css` 动效段末尾），把动画与过渡压到 1ms 并清掉延迟；新增动效不用各自再写一次。
 
 ## 界面审查清单（新增页面、面板、弹窗必查）
@@ -104,15 +126,15 @@
 - 选中态不要用 `border-left` 或 `inset ... 0 0` 造竖直亮条，用背景、圆角边框与字重区分。
 - 一行里的控件必须等高：原生 select / checkbox 要么 `appearance: none` 自绘，要么用共享组件。
 - 一圈框只由一个元素画：已经自带外框的容器（查找条、插件浮窗的搜索行、设置页卡片里的控件行）里面的 `Input` 必须把 Arco 的描边与聚焦描边一起关掉，焦点态交给外层容器（`:focus-within`）。设置页那套通用输入框皮肤（`arco-settings.css` 里 `:is(.arco-input:not(...)):focus`）在桌面端也生效，权重比「三个类名」高一档，局部覆盖要额外加一档（例如 `#root`）才压得住，否则聚焦时会多出「框里套框」，输入的文字也会被那圈内框挤得和同一行的图标 / 按钮对不齐。
-- 禁用态只掉颜色，尺寸、边框与位置不变。
+- 禁用态只掉颜色，尺寸、边框与位置不变。设置页的禁用输入框和下拉框保留 1px 常规描边，用面板底色与禁用字色区分，不随悬停加深。
 - 共享 `Button` 只在 `icon` / `loading` 存在时才输出图标格。
 - 图标与文字横排规则覆盖作用域内所有 `.arco-btn`（配置页也直接使用 Arco Button），不能只覆盖 `.ui-button`；桌面 Tailwind 会把 SVG 设为块元素，按钮必须使用单行 flex 布局。
 - 整行按钮（图标 + 文字、`w-full` + `text-left`）要带 `mica-arco-row`：Arco 的 `.arco-btn` 居中与 `svg + span` 6px 左边距写在 layer 外，Tailwind 的 `justify-*` 压不住它，只有这条更高特异性的规则能把内容按回左边、把图标与文字间距交回 `gap`。**浮层/菜单里的整行按钮同样要带**——它一旦继承动作条那层淡字色（`.chat-composer-actions` 的 22%），整列菜单看起来就像全被禁用了；容器显式给回 `var(--color-fg)`。
 - 同一动作区的主次按钮统一高度；文字主按钮 `flex: none` + 不换行。
-- 标签在控件上方，不要把说明词塞进控件行；复合控件放在同一条边框里。
+- 字段名与控件按 `SettingRow` 对齐；复合控件只画一条外框。
 - 条目列表不要靠 `padding-left` 造缩进，符号用 `li::before` 画在符号列里。
 - 同一列的单位给固定宽度，避免每行步进按钮错位。
-- 设置页的能力分类、插件分类和会话详情共用 `SessionTabs`，由 `ArcoAction` 提供按钮；左右方向键、Home / End 可切换，保留 `.session-tabs` / `.session-tab` 下划线样式。
+- 设置页的能力分类、插件分类和会话详情共用 `SessionTabs`，由 `ArcoAction` 提供按钮；左右方向键、Home / End 可切换，`SessionTabs` 与会话时间栏、搜索范围共用 `SelectionRail` 下划线。父级定位，依靠直接子项的 `aria-selected` 或 `aria-pressed` 与局部偏移确定位置，仅移动 `transform`，遵循减少动态效果偏好。
 - 开关用共享 `Switch`；枚举值经 `labels.ts` 映射成中文再上屏。
 - 长文本单行省略并带 `title`（`min-width: 0` + `text-overflow: ellipsis`）。
 - 多行截断不要用 `-webkit-line-clamp` 配 `white-space: pre-wrap`：第二行正好落在硬换行上时 Chromium 会把省略号画到第三行并溢出自己的钳位盒（排队气泡的待发送正文就因此露出半行字、贴着下边框）。改用 `max-height: calc(行数 × 行高 + 上下内边距与描边)` + `overflow: hidden`，让行盒边界与钳位边界对齐；全文仍留在 `title` 里。
@@ -120,6 +142,7 @@
 - 页头路径由 `PageFrame` 收拢成「…/末三级目录/文件名」，完整路径留在 `title`。
 - 行内动作按钮用 `variant="ghost"`，破坏性的用 `variant="danger-ghost"`（红字、淡红底与边框）；两者与次按钮同一形态，只是语义与色调不同；列表行按钮写 `width: 100%`。
 - 不要把字段逐个包成卡片；设置项用 `SettingsGroup` + `SettingRow`，列表/详情用 `SplitView`。
+- 分组内的折叠条目（服务商、MCP）展开后沿用分组底色，标题和表单之间只留白，不再套底色或画内框。仅相邻条目间用细分隔线，底部操作不贴边。
 
 - 业务表格统一用共享 `DataTable`（Arco `Table` 的 `mini` 档，原生边框、排序、分页和悬停），仅把业务排序交给调用方。Markdown 表格保留原文结构，文件选择保留原生 file 输入；`web/noNativeControls.test.ts` 检查普通输入、表格和错误提示是否绕过共享组件。
 

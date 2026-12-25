@@ -1,8 +1,31 @@
+import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { CapabilitiesPage } from '../pages/CapabilitiesPage.js';
 import { CapabilityList } from './CapabilityList.js';
 import { SessionTabs } from './SessionTabs.js';
+
+vi.mock('react', async (original) => {
+  const react = await original<typeof import('react')>();
+  return { ...react, useState: vi.fn(react.useState) };
+});
+
+type Control = {
+  children?: React.ReactNode;
+  id?: string;
+  'data-tab-key'?: string;
+  onClick?(): void;
+  onChange?(checked: boolean): void;
+};
+
+function findControl(node: React.ReactNode, key: string): Control | undefined {
+  for (const child of React.Children.toArray(node)) {
+    if (!React.isValidElement<Control>(child)) continue;
+    if (child.props.id === key || child.props['data-tab-key'] === key) return child.props;
+    const match = findControl(child.props.children, key);
+    if (match) return match;
+  }
+}
 
 describe('能力分类页签', () => {
   it('默认配置保留四个页签的顺序，默认选中提示词控制', () => {
@@ -24,7 +47,7 @@ describe('能力分类页签', () => {
       onChange,
     };
     const row = SessionTabs({ ...props, value: 'tools' });
-    row.props.children[1].props.onClick();
+    findControl(row, 'skills')?.onClick?.();
     expect(onChange).toHaveBeenCalledExactlyOnceWith('skills');
     expect(renderToStaticMarkup(row)).toMatch(/aria-selected="true"[^>]*>.*?Tools.*?session-tab-count[^>]*>2\/4</);
     const next = renderToStaticMarkup(<SessionTabs {...props} value="skills" />);
@@ -34,6 +57,38 @@ describe('能力分类页签', () => {
 });
 
 describe('CapabilityList', () => {
+  it('只看关闭项保留组头和完整的组开关，详情按钮不包含开关', () => {
+    const group = { key: 'files', label: 'Files' };
+    const onToggleGroup = vi.fn();
+    vi.mocked(React.useState).mockReturnValueOnce(['tools', vi.fn()]);
+    const list = CapabilityList({
+      group: 'tools',
+      groups: [],
+      showTabs: false,
+      counts: {},
+      countLabel: '1/3 默认启用',
+      items: [
+        { name: 'read', description: 'Read files', group },
+        { name: 'write', description: 'Write files', group },
+        { name: 'shell', description: 'Run shell' },
+      ],
+      isEnabled: (name) => name === 'read',
+      onGroupChange: vi.fn(),
+      onToggle: vi.fn(),
+      onToggleGroup,
+      onOpenDetail: vi.fn(),
+    });
+    const html = renderToStaticMarkup(list);
+    expect(html).toContain('只看关闭项 (2)');
+    expect(html).not.toContain('Read files');
+    expect(html).toContain('Write files');
+    expect(html).toContain('id="capability-group-tools-files"');
+    expect(html).not.toContain('id="capability-tools-write"');
+    expect(html).toMatch(/aria-label="查看 shell 详情"[^>]*>.*?<\/button>.*?id="capability-tools-shell"/s);
+    findControl(list, 'capability-group-tools-files')?.onChange?.(true);
+    expect(onToggleGroup).toHaveBeenCalledExactlyOnceWith(['read', 'write'], true);
+  });
+
   it('renders single-item groups as normal rows while preserving multi-item groups', () => {
     const html = renderToStaticMarkup(
       <CapabilityList

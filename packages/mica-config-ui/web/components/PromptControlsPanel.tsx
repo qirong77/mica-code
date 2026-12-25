@@ -1,3 +1,4 @@
+import { useBodyAnimation } from './useBodyAnimation.js';
 import { useEffect, useRef, useState } from 'react';
 import type { PromptControls, PromptSectionSnapshot, RuntimePromptInspection } from '@packages/mica-common/promptControls.js';
 import { Button, Empty, Switch, Tag } from './Ui.js';
@@ -50,13 +51,14 @@ export function PromptControlsPanel({
   }, [inspection]);
 
   useEffect(() => {
-    if (!focusId || !sections.some((section) => section.id === focusId)) return;
+    if (!focusId || !inspection?.sections.some((section) => section.id === focusId)) return;
     setOpenIds((current) => (current.includes(focusId) ? current : [...current, focusId]));
-    requestAnimationFrame(() => rowRefs.current[focusId]?.scrollIntoView({ block: 'nearest' }));
-  }, [focusId, sections]);
+    const frame = requestAnimationFrame(() => rowRefs.current[focusId]?.scrollIntoView({ block: 'nearest' }));
+    return () => cancelAnimationFrame(frame);
+  }, [focusId, inspection]);
 
   function setOpen(id: string, open: boolean) {
-    onFocus(id);
+    onFocus(open ? id : '');
     setOpenIds((current) => (open ? [...new Set([...current, id])] : current.filter((entry) => entry !== id)));
   }
 
@@ -224,7 +226,7 @@ const PromptSectionRow = ({
         />
       </div>
       {body.mounted ? (
-        <div className={`prompt-control-body-wrap${body.expanded ? ' is-open' : ''}`}>
+        <div className={`settings-fold${body.expanded ? ' is-open' : ''}`} inert={!open}>
           <div className="prompt-control-body">
             <div className={`editor-host prompt-control-editor${effective.content.trim() ? '' : ' is-empty'}`}>
               <TextEditor
@@ -287,36 +289,4 @@ function onPromptEnabled(
     next = setPluginPromptEnabled(next, section.pluginId, true);
   }
   onChange(next);
-}
-
-/** 与 styles.css 里 `.prompt-control-body-wrap` 的过渡时长保持一致。 */
-const BODY_ANIMATION_MS = 160;
-
-/**
- * 展开时先挂载再放开高度，收起时先收高度再卸载：编辑器不进 DOM 就不会拖慢长列表，
- * 但收起仍然有过渡而不是瞬间消失。
- */
-function useBodyAnimation(open: boolean) {
-  const [mounted, setMounted] = useState(open);
-  const [expanded, setExpanded] = useState(open);
-
-  useEffect(() => {
-    if (open) {
-      setMounted(true);
-      // 两帧：先让折叠（0fr）那一版真正画出来，再放开高度，过渡才会跑。
-      let inner = 0;
-      const outer = requestAnimationFrame(() => {
-        inner = requestAnimationFrame(() => setExpanded(true));
-      });
-      return () => {
-        cancelAnimationFrame(outer);
-        cancelAnimationFrame(inner);
-      };
-    }
-    setExpanded(false);
-    const timer = window.setTimeout(() => setMounted(false), BODY_ANIMATION_MS);
-    return () => window.clearTimeout(timer);
-  }, [open]);
-
-  return { mounted, expanded };
 }

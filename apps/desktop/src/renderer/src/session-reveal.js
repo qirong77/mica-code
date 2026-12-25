@@ -57,6 +57,7 @@ export function planSessionReveal({
   collapsedGroups = {},
   collapsedChildren = [],
   recentCandidates = [],
+  recentRoots,
   recentLimit = 0
 } = {}) {
   if (!sessionId && !nodeId) return null
@@ -84,10 +85,12 @@ export function planSessionReveal({
   let nextRecentLimit = null
   if (section === 'recent') {
     // Recent 按「根会话」分页：要看目标是第几棵树，而不是第几条会话。
+    // 归属看完整树，分页看移除当前任务后的树。两棵树的根不一定相同。
+    const pageRoots = recentRoots ?? roots
     const rootIds = recentCandidates
-      .filter((session) => roots.get(session.id) === session.id)
+      .filter((session) => pageRoots.get(session.id) === session.id)
       .map((session) => session.id)
-    const index = rootIds.indexOf(rootId)
+    const index = rootIds.indexOf(pageRoots.get(sessionId) ?? rootId)
     if (index >= 0 && index + 1 > recentLimit) nextRecentLimit = index + 1
   }
 

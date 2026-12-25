@@ -62,7 +62,13 @@ describe('设置搜索与定位', () => {
     vi.stubGlobal('window', { setTimeout, clearTimeout, matchMedia: () => ({ matches: true }) });
     vi.stubGlobal('document', new EventTarget());
     const focus = vi.fn();
-    const row = { querySelector: () => ({ focus }), dataset: {}, scrollIntoView: vi.fn() };
+    const help = vi.fn();
+    const controls = { querySelector: () => ({ focus }) };
+    const row = {
+      querySelector: (selector: string) => (selector === ':scope > .setting-row-control' ? controls : { focus: help }),
+      dataset: {},
+      scrollIntoView: vi.fn(),
+    };
     let ready = false;
     const root = { querySelector: (selector: string) => (ready && selector.includes('theme') ? row : null) };
     const cleanup = revealSetting(root as unknown as HTMLElement, searchSettings('theme', sections)[0]);
@@ -72,6 +78,7 @@ describe('设置搜索与定位', () => {
     expect(row.dataset).toEqual({ settingHighlight: 'true' });
     expect(row.scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'instant' }));
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(help).not.toHaveBeenCalled();
     cleanup();
     expect(row.dataset).toEqual({});
   });

@@ -39,6 +39,19 @@ function mount(onClose: () => void, portal = false) {
 }
 
 describe('nested config modal keyboard behavior', () => {
+  it('leaves the first Escape to an open field description before closing the modal', () => {
+    const press = setup();
+    const close = vi.fn();
+    let helpOpen = true;
+    state.card = { querySelector: (s: string) => helpOpen && s.includes('.setting-help') };
+    mount(close);
+    expect(press('Escape').defaultPrevented).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+    helpOpen = false;
+    expect(press('Escape').defaultPrevented).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('closes only the top config dialog and releases it on unmount', () => {
     const press = setup();
     const outer = vi.fn();

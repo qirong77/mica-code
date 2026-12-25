@@ -1,5 +1,5 @@
-import { useState, useSyncExternalStore } from 'react';
-import { Button } from './Ui.js';
+import { useId, useState, useSyncExternalStore } from 'react';
+import { Button, SettingRow } from './Ui.js';
 import { Input } from './ArcoSettings.js';
 import { Modal } from './Modal.js';
 import {
@@ -55,6 +55,7 @@ function ConfirmDialog({ request }: { request: ConfirmDialogRequest }) {
 }
 
 function PromptDialog({ request }: { request: PromptDialogRequest }) {
+  const fieldId = useId();
   const [value, setValue] = useState(request.initialValue ?? '');
   const canSubmit = value.trim() !== '';
   const cancel = () => dialogStore.settle(false);
@@ -66,9 +67,9 @@ function PromptDialog({ request }: { request: PromptDialogRequest }) {
     <Modal title={request.title} onClose={cancel}>
       <div className="dialog-form">
         {request.message ? <p className="dialog-message">{request.message}</p> : null}
-        <label className="dialog-field">
-          <span>{request.label ?? '名称'}</span>
+        <SettingRow label={request.label ?? '名称'} htmlFor={fieldId}>
           <Input
+            id={fieldId}
             value={value}
             placeholder={request.placeholder}
             autoFocus
@@ -79,7 +80,7 @@ function PromptDialog({ request }: { request: PromptDialogRequest }) {
               submit();
             }}
           />
-        </label>
+        </SettingRow>
         <div className="dialog-actions">
           <Button onClick={cancel}>{request.cancelText ?? '取消'}</Button>
           <Button variant="accent" disabled={!canSubmit} onClick={submit}>

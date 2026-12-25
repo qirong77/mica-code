@@ -54,10 +54,13 @@ function themeTokens(id: string): Map<string, string> {
 }
 
 describe('config-ui 亮色皮肤 token 覆盖', () => {
-  it('浅色说明使用可读灰阶，并保留 Arco 的 small 控件密度', () => {
+  it('表单字段名使用主题主字色与中等字重，说明保留次级字色和小字号', () => {
     expect(lightTokens.get('--text-faint')).toBe('#61666b');
     expect(darkTokens.get('--control-h')).toBe('28px');
     expect(darkTokens.get('--text-body')).toBe('0.875rem');
+    const name = blockAfter('  .setting-row-name {');
+    expect(name).toContain('color: var(--text)');
+    expect(name).toContain('font-weight: 500');
     const hint = blockAfter('  .setting-row-hint {');
     expect(hint).toContain('color: var(--text-soft)');
     expect(hint).toContain('font-size: var(--text-aux)');
